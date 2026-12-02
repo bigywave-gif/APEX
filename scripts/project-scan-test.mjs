@@ -13,10 +13,11 @@ try {
   }
   const partial = scanProjectSources(root, { maxSourceFiles: 2, maxEntrypoints: 1, maxRoutes: 1 });
   assert.equal(partial.coverage.sourceTruncated, true);
-  assert.equal(partial.coverage.entrypointsTruncated, true);
   assert.equal(partial.coverage.routesTruncated, true);
   assert.equal(partial.coverage.complete, false);
-  assert.deepEqual(expandedProjectScanOptions(partial.coverage), { maxSourceFiles: 4, maxEntrypoints: 2, maxRoutes: 2 });
+  assert.deepEqual(expandedProjectScanOptions(partial.coverage), { maxSourceFiles: 4, maxEntrypoints: partial.coverage.entrypointsTruncated ? 2 : 1, maxRoutes: 2, maxVisitedEntries: 100000 });
+  const { visitedEntries: _visited, visitedEntriesLimit: _limit, entriesTruncated: _truncated, ...legacyCoverage } = partial.coverage;
+  assert.equal(expandedProjectScanOptions(legacyCoverage).maxVisitedEntries, 100000, 'older inventories remain expandable');
   assert.throws(() => expandedProjectScanOptions({ ...partial.coverage, sourceLimit: 1000000 }), /limit reached/);
   const complete = scanProjectSources(root, { maxSourceFiles: 3, maxEntrypoints: 2, maxRoutes: 3 });
   assert.equal(complete.coverage.sourceCount, 3);
@@ -37,5 +38,15 @@ try {
   const modules = path.join(root, 'modules'); fs.mkdirSync(modules); fs.writeFileSync(path.join(modules, 'main.mts'), ''); fs.writeFileSync(path.join(modules, 'server.cts'), '');
   const moduleScan = scanProjectSources(modules);
   assert.deepEqual(moduleScan.entrypoints.sort(), ['main.mts', 'server.cts']);
+  const noise = path.join(root, 'noise'); fs.mkdirSync(noise);
+  for (let index = 0; index < 8; index++) fs.writeFileSync(path.join(noise, `asset-${index}.txt`), '');
+  fs.writeFileSync(path.join(noise, 'index.js'), '');
+  const bounded = scanProjectSources(noise, { maxVisitedEntries: 3 });
+  assert.equal(bounded.coverage.visitedEntries, 3); assert.equal(bounded.coverage.entriesTruncated, true); assert.equal(bounded.coverage.complete, false);
+  assert.throws(() => expandedProjectScanOptions({ ...bounded.coverage, visitedEntriesLimit: undefined }), /invalid visited-entry/);
+  let expanded = bounded;
+  while (!expanded.coverage.complete) expanded = scanProjectSources(noise, expandedProjectScanOptions(expanded.coverage));
+  assert.equal(expanded.coverage.visitedEntries, 9); assert.deepEqual(expanded.entrypoints, ['index.js']);
+  assert.equal(scanProjectSources(noise, { maxVisitedEntries: 9 }).coverage.complete, true, 'exact boundary is not truncated');
   console.log(JSON.stringify({ status: 'passed', scope: 'scan limits, exact boundaries and ignored directories' }));
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

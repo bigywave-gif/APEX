@@ -3,9 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { agentRuntimeStatus } from './run-ledger.mjs';
+import { prebaselineObservationBinding } from './prebaseline-import-review.mjs';
+import { prebaselineIndependentReviewBatchContext } from './prebaseline-independent-review-context.mjs';
+import { controlledOutput } from './verification-policy.mjs';
+import { DatabaseSync } from 'node:sqlite';
 const core = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), project = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-batch-runtime-'));
 const run = 'batch', session = 'batch-session', dir = path.join(project, '.apex/runs', run);
 function call(script, args, succeeds = true) {
@@ -20,7 +24,8 @@ function action(script, args, succeeds = true) {
 const status = () => call('apex-router.mjs', ['status', project, run, session]).executionDirective;
 try {
   fs.writeFileSync(path.join(project, 'index.html'), '<script src="/main.js"></script>');
-  fs.writeFileSync(path.join(project, 'main.js'), Array.from({ length: 51 }, (_, i) => `import './missing-module-${i}';`).join('\n'));
+  if (process.env.APEX_TEST_INDEPENDENT_BATCHES === '1') fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ scripts: { build: 'node main.js' } }));
+  fs.writeFileSync(path.join(project, 'main.js'), Array.from({ length: 51 }, (_, i) => process.env.APEX_TEST_INDEPENDENT_BATCHES === '1' ? `try { require('./missing-module-${i}'); } catch (error) {}` : `import './missing-module-${i}';`).join('\n'));
   call('apex-router.mjs', ['intake', project, run, 'existing', 'standard', 'interactive', session, '确认调用 APEX']);
   action('project-intake.mjs', ['scan', dir, project]);
   const scope = path.join(dir, 'scope.json'); fs.writeFileSync(scope, JSON.stringify({ routes: ['/'], codeEntrypoints: ['index.html'] }));
@@ -64,7 +69,7 @@ try {
     const replay = action('agent-runtime.mjs', ['claim', dir, jobId, 'prebaseline', `batch_fixture_claim_0${i + 1}`]);
     assert.equal(replay.idempotent, true); assert.equal(replay.leaseToken, claim.leaseToken); assert.equal(replay.payload.reviewContext, undefined);
     const inspection = selection.inputBindings.find(item => item.artifact === 'unresolvedImportInspection').path;
-    const advisory = { schemaVersion: '1.0', roleId, stage: 'prebaseline', adapterVersion: '1.0.0', inputBindings: selection.inputBindings, findings: [{ id: 'fixture', classification: 'unverified', statement: '依赖的实际运行条件仍待验证。', evidence: [inspection] }], recommendations: [], importReviews: claim.payload.reviewContext.unresolvedImports.map((item, index) => ({ source: item.source, reference: item.reference, decision: i === 0 && index < 3 ? ['optional-candidate', 'shadowed-candidate', 'requires-resolution'][index] : 'unverified', rationale: '当前证据仅显示源码引用，实际运行条件和影响仍需独立核验。', sourceExcerpt: item.reference })), execution: { inputTokens: 100, outputTokens: 50, usageSource: 'provider-reported', model: 'test-fixture', sessionId: claim.payload.agentSessionId, skillBindings: claim.payload.skillBindings, leaseToken: claim.leaseToken }, status: 'ready' };
+    const advisory = { schemaVersion: '1.0', roleId, stage: 'prebaseline', adapterVersion: '1.0.0', inputBindings: selection.inputBindings, findings: [{ id: 'fixture', classification: 'unverified', statement: '依赖的实际运行条件仍待验证。', evidence: [inspection] }], recommendations: [], importReviews: claim.payload.reviewContext.unresolvedImports.map((item, index) => ({ source: item.source, reference: item.reference, decision: process.env.APEX_TEST_INDEPENDENT_BATCHES === '1' ? 'optional-candidate' : i === 0 && index < 3 ? ['optional-candidate', 'shadowed-candidate', 'requires-resolution'][index] : 'unverified', rationale: '当前证据仅显示源码引用，实际运行条件和影响仍需独立核验。', sourceExcerpt: item.reference, ...(process.env.APEX_TEST_INDEPENDENT_BATCHES === '1' || (i === 0 && index < 2) ? { reviewedSites: item.occurrences.sites.map(site => ({ codeStart: site.codeStart, decision: process.env.APEX_TEST_INDEPENDENT_BATCHES === '1' || index === 0 ? 'optional-candidate' : 'shadowed-candidate', rationale: '当前源码位置可能属于候选情况，仍需要独立证据核实。', sourceExcerpt: item.reference })) } : {}) })), execution: { inputTokens: 100, outputTokens: 50, usageSource: 'provider-reported', model: 'test-fixture', sessionId: claim.payload.agentSessionId, skillBindings: claim.payload.skillBindings, leaseToken: claim.leaseToken }, status: 'ready' };
     const input = path.join(dir, `batch-input-${i + 1}.json`); fs.writeFileSync(input, JSON.stringify(advisory));
     if (i === 0) {
       const source = path.join(project, 'main.js'), original = fs.readFileSync(source);
@@ -90,6 +95,68 @@ try {
     assert.equal(agentRuntimeStatus(dir, jobId).jobs[0].status, 'succeeded');
   }
   assert.equal(agentRuntimeStatus(dir).tokenUsage.prebaseline, 450);
+  assert.equal(prebaselineObservationBinding(dir, project, selection.inputBindings.find(item => item.artifact === 'unresolvedImportInspection').path).roleCount, 2, 'a valid multi-batch review must remain bindable');
+  if (process.env.APEX_TEST_INDEPENDENT_BATCHES === '1') {
+    const independentStartedAt = performance.now();
+    assert.equal(status().currentStep.id, 'prebaseline-runtime-observe');
+    const serverCode = `const http=require('http'),fs=require('fs'),path=require('path');const root=process.argv[1];http.createServer((req,res)=>{const file=req.url==='/main.js'?'main.js':'index.html';res.setHeader('content-type',file.endsWith('.js')?'text/javascript':'text/html');res.end(fs.readFileSync(path.join(root,file)))}).listen(0,'127.0.0.1',function(){console.log('http://127.0.0.1:'+this.address().port+'/')});`;
+    const server = spawn(process.execPath, ['-e', serverCode, project], { cwd: project, stdio: ['ignore', 'pipe', 'pipe'] });
+    try {
+      const url = await new Promise((resolve, reject) => { let value = ''; server.stdout.on('data', chunk => { value += chunk; if (value.includes('\n')) resolve(value.trim()); }); server.on('error', reject); server.on('exit', code => reject(new Error(`fixture server exited: ${code}`))); });
+      action('prebaseline-import-runtime.mjs', ['observe', dir, url]);
+      assert.equal(status().currentStep.id, 'prebaseline-build-observe');
+      assert.equal(action('prebaseline-import-build.mjs', ['observe', dir]).buildStatus, 'passed');
+      for (let index = 1; index <= 2; index++) {
+        const step = status().currentStep; assert.equal(step.id, 'prebaseline-independent-select'); assert.equal(step.independentBatch, index);
+        const inputs = step.independentReviewInputs, context = prebaselineIndependentReviewBatchContext(dir, project, inputs, index);
+        const selected = action('prebaseline-independent-review.mjs', ['select', dir, String(index)]);
+        const claim = action('agent-runtime.mjs', ['claim', dir, selected.jobId, 'prebaseline-independent', `independent_batch_claim_0${index}`]);
+        const original = JSON.parse(fs.readFileSync(path.join(dir, context.inputBindings.find(item => item.artifact === 'analystAdvisory').path)));
+        const cited = context.inputBindings.filter(item => ['unresolvedImportInspection', 'analystAdvisory', 'runtimeObservation', 'buildObservation'].includes(item.artifact)).map(item => item.path);
+        const review = { inputsSha256: inputs.sha256, batchIndex: index, items: original.importReviews.map(item => ({ source: item.source, reference: item.reference, sites: item.reviewedSites.map(site => ({ codeStart: site.codeStart, decision: 'supports-candidate', candidate: site.decision, rationale: '独立核查当前范围、源码位置和受控运行及构建证据，现记录专业判断。', evidence: cited })) })) };
+        const resultFile = path.join(dir, `independent-batch-result-${index}.json`);
+        fs.writeFileSync(resultFile, JSON.stringify({ roleId: claim.payload.roleId, stage: 'prebaseline-independent', inputBindings: context.inputBindings, review, execution: { sessionId: claim.payload.agentSessionId, skillBindings: claim.payload.skillBindings, leaseToken: claim.leaseToken, inputTokens: 100, outputTokens: 50, usageSource: 'provider-reported', model: 'test-fixture' } }));
+        assert.equal(action('prebaseline-independent-review.mjs', ['record', dir, String(index), resultFile]).permitsBaseline, false);
+      }
+      const statusStartedAt = performance.now(), ready = status(), statusElapsedMs = performance.now() - statusStartedAt;
+      assert.equal(ready.currentStep.id, 'prebaseline-reviewed-capture'); assert.equal(ready.blockingOperation, null);
+      assert.equal(agentRuntimeStatus(dir).jobs.filter(job => job.stage === 'prebaseline-independent').length, 2);
+      assert.equal(agentRuntimeStatus(dir).tokenUsage['prebaseline-independent'], 300);
+      const wrongScope = path.join(dir, 'wrong-reviewed-scope.json'); fs.writeFileSync(wrongScope, JSON.stringify({ routes: ['/wrong'], codeEntrypoints: ['index.html'] }));
+      action('existing-code-reference.mjs', ['capture', dir, project, wrongScope], false);
+      assert.equal(status().blockingOperation?.category, 'prebaseline-review-failed', 'an unchanged failed reviewed capture must not loop');
+      fs.writeFileSync(wrongScope, JSON.stringify({ routes: ['/fixed'], codeEntrypoints: ['index.html'] }));
+      assert.equal(status().blockingOperation, null, 'changed failed input can be reconciled');
+      action('existing-code-reference.mjs', ['capture', dir, project, scope]);
+      const reference = JSON.parse(fs.readFileSync(path.join(dir, 'code-reference.json')));
+      assert.equal(reference.reviewedImportExceptions.imports.length, 51);
+      assert.equal(reference.reviewedImportExceptions.supportedSites, 51);
+      assert.equal(status().currentStep.id, 'capture-existing-browser-baseline');
+      const referenceFile = path.join(dir, 'code-reference.json'), referenceBytes = fs.readFileSync(referenceFile), withoutException = structuredClone(reference);
+      delete withoutException.reviewedImportExceptions; fs.writeFileSync(referenceFile, JSON.stringify(withoutException));
+      assert.notEqual(status().currentStep.id, 'capture-existing-browser-baseline', 'removing the recorded exception must invalidate the reference');
+      fs.writeFileSync(referenceFile, referenceBytes);
+      assert.equal(status().currentStep.id, 'capture-existing-browser-baseline');
+      const dependencies = path.join(project, 'node_modules'); fs.mkdirSync(dependencies);
+      assert.notEqual(status().currentStep.id, 'capture-existing-browser-baseline', 'changed build dependencies must invalidate the reviewed exception');
+      fs.rmdirSync(dependencies);
+      assert.equal(status().currentStep.id, 'capture-existing-browser-baseline');
+      const appeared = path.join(project, 'missing-module-0.js'); fs.writeFileSync(appeared, 'module.exports = {};');
+      assert.notEqual(status().currentStep.id, 'capture-existing-browser-baseline', 'a new candidate must invalidate the reviewed exception');
+      fs.unlinkSync(appeared);
+      assert.equal(status().currentStep.id, 'capture-existing-browser-baseline');
+      const evidence = path.join(dir, reference.reviewedImportExceptions.evidence.find(item => item.reference.includes('prebaseline-independent/independent-code-reviewer-')).reference), bytes = fs.readFileSync(evidence);
+      fs.appendFileSync(evidence, 'tampered');
+      assert.notEqual(status().currentStep.id, 'capture-existing-browser-baseline', 'changed review evidence must invalidate the exception');
+      fs.writeFileSync(evidence, bytes);
+      assert.equal(status().currentStep.id, 'capture-existing-browser-baseline');
+      const browserSpec = path.join(dir, 'reviewed-browser-spec.json');
+      fs.writeFileSync(browserSpec, JSON.stringify({ screens: [{ id: 'desktop', route: '/', width: 1440, height: 900 }] }));
+      action('browser-capture.mjs', ['capture', dir, url, browserSpec]);
+      assert.equal(status().currentStep.id, 'freeze-existing-baseline', 'the reviewed reference must be consumed by the existing browser-baseline flow');
+      console.log(JSON.stringify({ status: 'passed', test: 'independent-import-review-batches', elapsedMs: Math.round(performance.now() - independentStartedAt), finalStatusMs: Math.round(statusElapsedMs), fixtureRoleTokens: 300 }));
+    } finally { server.kill('SIGTERM'); }
+  } else {
   const blocked = status().blockingOperation;
   assert.equal(blocked.category, 'unresolved-local-import');
   assert.equal(blocked.professionalReview.status, 'reviewed-not-authorized');
@@ -107,4 +174,14 @@ try {
   assert.equal(status().blockingOperation.professionalReview.reviewedCount, 51, 'restored controlled role evidence remains usable');
   assert.equal(fs.existsSync(path.join(dir, 'code-reference.json')), false);
   console.log(JSON.stringify({ status: 'passed', test: 'prebaseline-batch-runtime' }));
+  }
+} catch (error) {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'))), projectionSha256 = `sha256:${crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex')}`;
+    const db = new DatabaseSync(path.join(dir, 'run-ledger.sqlite'), { readOnly: true });
+    let ledgerSha256; try { ledgerSha256 = db.prepare('SELECT state_hash FROM state_snapshots ORDER BY id DESC LIMIT 1').get()?.state_hash; } finally { db.close(); }
+    const roles = agentRuntimeStatus(dir).jobs.filter(job => job.stage === 'prebaseline').map(job => ({ jobId: job.jobId, status: job.status, result: job.result, controlled: job.result?.advisory ? controlledOutput(dir, job.result.advisory, ['role-advisory.mjs'], [], ['collect_existing_baseline']) : false }));
+    console.error(JSON.stringify({ fixtureFailureDiagnostics: { projectionSha256, ledgerSha256, roles } }));
+  } catch (diagnosticError) { console.error(JSON.stringify({ fixtureFailureDiagnostics: { unavailable: diagnosticError.message } })); }
+  throw error;
 } finally { fs.rmSync(project, { recursive: true, force: true }); }

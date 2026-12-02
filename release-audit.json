@@ -1,17 +1,22 @@
 {
   "schemaVersion": "3.0",
-  "auditedAt": "2026-09-21T07:12:45.707Z",
+  "auditedAt": "2026-12-01T14:10:03.437Z",
   "status": "passed",
   "checks": [
     {
       "id": "release-version",
       "status": "passed",
-      "detail": "{\"status\":\"bumped\",\"from\":\"4.37.4\",\"version\":\"4.37.5\",\"level\":\"patch\",\"reason\":\"compatible APEX runtime implementation fix\",\"changed\":[\"scripts/router-contract-test.mjs\"]}"
+      "detail": "{\"status\":\"analyzed\",\"current\":\"4.45.0\",\"level\":\"patch\",\"changed\":[],\"reason\":\"compatible APEX runtime implementation fix\"}"
+    },
+    {
+      "id": "release-baseline-current",
+      "status": "passed",
+      "detail": "release baseline matches 4.45.0"
     },
     {
       "id": "global-bridge-published",
       "status": "passed",
-      "detail": "{\"status\":\"current\",\"source\":\"/Users/fredyw/.codex/apex/APEX/runtime/host-bridges/codex-skill/SKILL.md\",\"target\":\"/Users/fredyw/.codex/skills/apex/SKILL.md\",\"hash\":\"8b231ad89713a43ccd28fb96977021d3a9338e67a40f55926781189339f16bee\"}"
+      "detail": "{\"status\":\"current\",\"source\":\"$CODEX_HOME/apex/APEX/runtime/host-bridges/codex-skill/SKILL.md\",\"target\":\"$CODEX_HOME/skills/apex/SKILL.md\",\"hash\":\"e407ee11fbb0ae67320a19ab1a6d75f0db6a6c4d50cfd64dae2839fec7f745d0\"}"
     },
     {
       "id": "manifest-semver",
@@ -31,7 +36,7 @@
     {
       "id": "global-bridge-present",
       "status": "passed",
-      "detail": "/Users/fredyw/.codex/skills/apex/SKILL.md"
+      "detail": "$CODEX_HOME/skills/apex/SKILL.md"
     },
     {
       "id": "global-bridge-synchronized",
@@ -41,12 +46,12 @@
     {
       "id": "public-pdf-generated",
       "status": "passed",
-      "detail": "/Users/fredyw/.codex/apex/APEX/output/pdf/APEX-Product-Design-and-Technical-Architecture.pdf"
+      "detail": "$CODEX_HOME/apex/APEX/output/pdf/APEX-Product-Design-and-Technical-Architecture.pdf"
     },
     {
       "id": "public-pdf-version",
       "status": "passed",
-      "detail": "APEX 版本 4.37.5 的独立系统说明；便携渲染版"
+      "detail": "APEX 版本 4.45.0 的独立系统说明；便携渲染版"
     },
     {
       "id": "public-pdf-renderable",
@@ -61,12 +66,12 @@
     {
       "id": "router-guard:analyze_requirement",
       "status": "passed",
-      "detail": "3 scripts guarded for analyze_requirement"
+      "detail": "4 scripts guarded for analyze_requirement"
     },
     {
       "id": "router-guard:plan_visual",
       "status": "passed",
-      "detail": "4 scripts guarded for plan_visual"
+      "detail": "6 scripts guarded for plan_visual"
     },
     {
       "id": "router-guard:generate_visual",
@@ -76,12 +81,12 @@
     {
       "id": "router-guard:collect_existing_baseline",
       "status": "passed",
-      "detail": "5 scripts guarded for collect_existing_baseline"
+      "detail": "12 scripts guarded for collect_existing_baseline"
     },
     {
       "id": "router-guard:sync_stitch",
       "status": "passed",
-      "detail": "2 scripts guarded for sync_stitch"
+      "detail": "4 scripts guarded for sync_stitch"
     },
     {
       "id": "router-guard:observe_stitch",
@@ -101,7 +106,7 @@
     {
       "id": "router-guard:compile_visual_bundle",
       "status": "passed",
-      "detail": "11 scripts guarded for compile_visual_bundle"
+      "detail": "14 scripts guarded for compile_visual_bundle"
     },
     {
       "id": "router-guard:implement",
@@ -111,17 +116,22 @@
     {
       "id": "router-guard:verify",
       "status": "passed",
-      "detail": "15 scripts guarded for verify"
+      "detail": "20 scripts guarded for verify"
     },
     {
       "id": "router-guard:record_context",
       "status": "passed",
-      "detail": "2 scripts guarded for record_context"
+      "detail": "3 scripts guarded for record_context"
     },
     {
       "id": "router-guard:recover",
       "status": "passed",
-      "detail": "1 scripts guarded for recover"
+      "detail": "2 scripts guarded for recover"
+    },
+    {
+      "id": "router-guard:recapture_legacy_demo",
+      "status": "passed",
+      "detail": "1 scripts guarded for recapture_legacy_demo"
     },
     {
       "id": "documentation-router-path",
@@ -131,7 +141,7 @@
     {
       "id": "documentation-links",
       "status": "passed",
-      "detail": "117 Markdown files have resolvable local links"
+      "detail": "121 Markdown files have resolvable local links"
     },
     {
       "id": "public-documentation-portability",
@@ -139,7 +149,37 @@
       "detail": "public documentation contains no maintainer path or private adapter reference"
     },
     {
+      "id": "syntax:adapter-coverage-status-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:adapter-coverage.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:agent-attempt-usage-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:agent-budget-reservation-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:agent-concurrency-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:agent-runtime-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:agent-runtime.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -150,6 +190,11 @@
     },
     {
       "id": "syntax:apex-paths.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:apex-reconcile.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -189,6 +234,56 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:api-case-coverage-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-case-coverage.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-contract-capture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-contract-evidence-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-contract-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-http-observation-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-http-observation.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-mutation-journal.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-sample-schema-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:api-sample-schema.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:asset-materializer-contract-test.mjs",
       "status": "passed",
       "detail": "ok"
@@ -204,7 +299,27 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:baseline-approval-lock-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:baseline-approval-lock.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:baseline-approval-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:baseline-collector.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:bridge-confirmation-contract-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -214,7 +329,37 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:budget-recovery-router-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:bundle-compiler.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:cancelled-action-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:cancelled-operation-finalizer-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:cancelled-operation-finalizer.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:chat-demo-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:chat-demo.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -239,12 +384,22 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:combined-plan-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:confirmation-presentation.mjs",
       "status": "passed",
       "detail": "ok"
     },
     {
       "id": "syntax:context-compiler.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:continuation-progress.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -259,6 +414,71 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:controlled-output-ledger-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:controlled-subprocess-cancel-gate-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:controlled-subprocess-start-cancel-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:controlled-subprocess-start-gate-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:controlled-subprocess-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:controlled-subprocess.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:default-confirmation-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:delivery-role-review-test-fixture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:delivery-role-review-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:delivery-role-review.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:demo-design-handoff-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:demo-design-handoff.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:demo-entrypoint-base.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:demo-source-compiler-contract-test.mjs",
       "status": "passed",
       "detail": "ok"
@@ -269,7 +489,47 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:design-capability-contract.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:design-catalog-query.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:design-catalog-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:design-catalog.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:design-contract-evidence-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:design-contract-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:estimated-skill-budget-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:evidence-provenance.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-baseline-browser-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -279,7 +539,172 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:existing-gate3-test-helper.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-import-inspection.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-reference-resolution-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-resource-access-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-resource-freshness.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-resource-load-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-resource-runtime.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-role-context-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-role-context.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-comparison-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-comparison.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-observe.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-resource-observation-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-resource-observation.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-watch-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-watch-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:existing-runtime-watch.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:experience-evaluator.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:explicit-link-boundary-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:external-submission-concurrency-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:external-submission-intent-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-auth-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-direct-progress.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-interaction-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-interaction.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-route-coverage-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-route-coverage.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-stitch-progress.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:formal-task-coverage-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:functional-freeze-compiler.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:gateway-budget-concurrency-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:gateway-owner-death-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:host-skill-resolution-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:host-skill-resolution.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -289,7 +714,52 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:implementation-coverage-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-coverage.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-reference.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-registration-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-registration.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-seal-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:implementation-seal.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:industry-benchmark.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:industry-review-progress-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:industry-review-progress.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -304,7 +774,127 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:install-retry-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:install.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:interactive-demo-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:interactive-demo-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:interactive-demo-test-fixture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:interactive-demo.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:inventory-publication-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:inventory-publication-recovery.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:ledger-marker-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:ledger-projection-transient-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-demo-recapture-run.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-demo-recapture-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-demo-recapture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-existing-inspection.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-existing-post-gate-upgrade-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-existing-upgrade-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-formal-viewport-upgrade-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-upgrade-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-upgrade-gate3-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:legacy-upgrade-route-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:local-listener-observation-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:local-listener-observation.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:markup-resource-tags.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:materialization-current.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:mixed-operation-recovery-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -319,7 +909,132 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:motion-skill-policy.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:nested-vite-resource.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:operation-gateway-publication-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:operation-publication-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:operation-recovery-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:operation-recovery.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:optional-skill-budget-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:optional-skill-interruption-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:optional-skill-recovery.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:portable-install-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-batch-runtime-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-build-dependency-state-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-build-dependency-state.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-import-build.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-import-review.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-import-routing-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-import-runtime.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-independent-review-context.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-independent-review-inputs-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-independent-review.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-resource-probe-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-resource-probe.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-review-batches-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-runtime-probe.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:prebaseline-source-matching-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:preflight-contract-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -329,7 +1044,72 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:product-to-demo-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:product-to-visual-handoff-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-adapter-integration-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-adapter-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-adapter.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-external-inspect.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-external-observation-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-external-registry-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-external-registry.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:project-intake.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-scan-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:project-scan.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:publication-bundle-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:publication-bundle.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -339,7 +1119,137 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:quality-measurement-lib.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:quality-measurement-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:quality-measurement.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:quality-workflow-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:quality-workflow.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:rebaseline-claim-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:rebaseline-operation-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:recovery-archive-router-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:recovery-archive-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:recovery-archive.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reference-publication-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reference-publication-recovery.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:release-audit.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:release-version-cache-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:required-visual-skill-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:required-visual-skill.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:requirement-review-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:requirement-review.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:responsive-evidence-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:responsive-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:responsive-resource-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reviewed-import-exceptions-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reviewed-import-exceptions.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reviewed-import-final-build-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:reviewed-import-gate3-fixture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:revision-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:revision-transaction-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -354,7 +1264,27 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:role-manifest-archive-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:role-manifest-archive.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:role-quality-evaluator.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:role-summary-binding-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:role-summary-binding.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -364,7 +1294,82 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:run-input-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-ledger-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-ledger-init-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-ledger.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-metrics-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-metrics.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:run-migrate.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:run-token-budget-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-baseline-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-baseline-contract.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-drift-comparison-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-drift-review-context-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-drift-review-context.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-drift-review.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-launch-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-launch-intent.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -375,6 +1380,11 @@
     },
     {
       "id": "syntax:runtime-materializer.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:runtime-start-lock.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -399,7 +1409,132 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:sitewide-baseline-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:sitewide-plan-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:stability-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:state-observation-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:state-observation-delivery-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:state-observation-diagnostic-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:state-observation-diagnostic.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-adaptation-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-adaptation.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-capabilities-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-capabilities.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-freeze-commit-race-fixture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-job-binding-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-job-binding.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-job-publication.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-machine-seal.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-mock-server-fixture.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-poll-policy-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-poll-policy.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-ready-publication-crash-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-resource-binding-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-resource-binding.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-screen-binding-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-screen-binding.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-screen-progress.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:stitch-submission-contract-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -414,12 +1549,22 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:stitch-upload-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:strict-replica.mjs",
       "status": "passed",
       "detail": "ok"
     },
     {
       "id": "syntax:structure-contract.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:structure-evidence.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -449,6 +1594,36 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:verification-policy-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:verification-policy.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:viewport-main-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:viewport-main-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:viewport-main-gate-browser-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:viewport-main-recapture-router-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:visual-execution-plan.mjs",
       "status": "passed",
       "detail": "ok"
@@ -459,7 +1634,52 @@
       "detail": "ok"
     },
     {
+      "id": "syntax:visual-plan-approval-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-quality-evidence-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-quality-evidence.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-reference-chart-contract-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
       "id": "syntax:visual-reference-compiler.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-revision-binding-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-revision-binding.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-role-approval-race-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-role-locked-alias-test.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-role-skill-integration-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -485,6 +1705,11 @@
     },
     {
       "id": "syntax:visual-sandbox-writer.mjs",
+      "status": "passed",
+      "detail": "ok"
+    },
+    {
+      "id": "syntax:visual-skill-decision-test.mjs",
       "status": "passed",
       "detail": "ok"
     },
@@ -704,6 +1929,11 @@
       "detail": "valid JSON"
     },
     {
+      "id": "json:unresolved-import-inspection.schema.json",
+      "status": "passed",
+      "detail": "valid JSON"
+    },
+    {
       "id": "json:verification-bundle.schema.json",
       "status": "passed",
       "detail": "valid JSON"
@@ -744,64 +1974,774 @@
       "detail": "{\"status\":\"passed\",\"checks\":52}"
     },
     {
-      "id": "codex-lifecycle-hook-contract",
+      "id": "default-confirmation-contract",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":8}"
+      "detail": "{\"status\":\"passed\",\"checks\":6,\"scope\":\"new-default-and-legacy-resume\"}"
     },
     {
-      "id": "role-advisory-contract",
+      "id": "combined-plan-contract",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"selectedRoles\":[\"product-manager\",\"senior-project-manager\"]}"
+      "detail": "{\"status\":\"passed\",\"checks\":7,\"coverage\":\"real-product-and-visual-schema-validation-and-combined-approval-recovery; test-only-role-and-artifact-fixtures\"}"
     },
     {
-      "id": "role-quality-evaluation",
+      "id": "implementation-seal-contract",
       "status": "passed",
-      "detail": "{\"schemaVersion\":\"1.0\",\"status\":\"passed\",\"score\":100,\"threshold\":85,\"roles\":14,\"scenarios\":3,\"failures\":[]}"
+      "detail": "{\"status\":\"passed\",\"checks\":10}"
     },
     {
-      "id": "visual-sandbox-writer-contract",
+      "id": "legacy-demo-recapture-contract",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":5}"
+      "detail": "{\"status\":\"passed\",\"checks\":20,\"note\":\"Synthetic content checks only; no browser observation or authorization is asserted.\"}"
     },
     {
-      "id": "visual-sandbox-runtime-contract",
+      "id": "agent-concurrency-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":7,\"scope\":\"six-concurrent-processes-single-run\"}"
+    },
+    {
+      "id": "run-ledger-init-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":10,\"scope\":\"concurrent initial ledger creation\"}"
+    },
+    {
+      "id": "cancelled-operation-finalizer",
       "status": "passed",
       "detail": "{\"status\":\"passed\",\"checks\":6}"
     },
     {
-      "id": "demo-source-compiler-contract",
+      "id": "controlled-subprocess",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":5}"
+      "detail": "{\"status\":\"passed\",\"checks\":32,\"scope\":\"local-subprocess-success-timeout-output-limit-cancellation-and-monitor-recovery\"}"
     },
     {
-      "id": "runtime-visual-baseline-contract",
+      "id": "controlled-subprocess-cancel-gate",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":5}"
+      "detail": "{\"status\":\"passed\",\"scope\":\"cancellation during gated identity registration prevents target start\"}"
     },
     {
-      "id": "visual-source-contract",
+      "id": "controlled-subprocess-start-cancel-race",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":5}"
+      "detail": "{\"status\":\"passed\",\"scope\":\"cancellation or unavailable ledger after startup signal and before target import\"}"
     },
     {
-      "id": "asset-materializer-contract",
+      "id": "controlled-subprocess-start-gate",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Gateway killed before identity persistence cannot start target\"}"
+    },
+    {
+      "id": "gateway-owner-death",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"actual Gateway death stops a synchronously blocked local process group and leaves a recoverable interrupted receipt\"}"
+    },
+    {
+      "id": "operation-recovery",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"live, exited, legacy and foreign gateway recovery\"}"
+    },
+    {
+      "id": "operation-publication",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"exclusive initial and atomic final receipt publication\",\"posixCrashChecks\":\"passed\"}"
+    },
+    {
+      "id": "operation-gateway-publication",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"actual Gateway killed before final receipt publication preserves recoverable running receipt\"}"
+    },
+    {
+      "id": "mixed-operation-recovery",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"mixed live and interrupted operations wait, fence new work and recover after exit\"}"
+    },
+    {
+      "id": "ledger-marker",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"established ledger loss, restoration and legacy migration\"}"
+    },
+    {
+      "id": "cancelled-action-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real concurrent controlled operation and cancellation; no external calls\",\"lateFiles\":[]}"
+    },
+    {
+      "id": "runtime-launch-crash",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"actual starter SIGKILL before registration; delayed child readiness and recovery\"}"
+    },
+    {
+      "id": "agent-attempt-usage-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"failed, interrupted, over-budget accounting, controlled recovery and legacy status\"}"
+    },
+    {
+      "id": "release-version-cache-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"historical and current Python caches excluded from release classification\"}"
+    },
+    {
+      "id": "budget-recovery-router-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Router-controlled role submission, simulated over-budget usage, policy rebudget, new lease and retained usage\"}"
+    },
+    {
+      "id": "recovery-archive-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"full-path and content-bound recovery; rebuilt evidence remains current\"}"
+    },
+    {
+      "id": "recovery-archive-router-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Router recovery rejects unrelated archives and accepts exact historical evidence\"}"
+    },
+    {
+      "id": "role-manifest-archive-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"exact historical role manifest bytes, ledger provenance, and conflicting archive rejection\"}"
+    },
+    {
+      "id": "revision-transaction-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"durable original request, single active revision, live-owner fencing and interrupted revision blocking\"}"
+    },
+    {
+      "id": "revision-crash-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real process interruption before and during replay, archive move and state commit; request and confirmation epoch preserved\"}"
+    },
+    {
+      "id": "agent-budget-reservation-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"concurrent claims, failed attempts and incomplete usage reporting\"}"
+    },
+    {
+      "id": "gateway-budget-concurrency",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Gateway concurrency, failed-attempt usage, unknown usage blocking and reconciled retry\"}"
+    },
+    {
+      "id": "run-token-budget-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"cross-stage reservations, protected verification, settlement, metrics and unknown usage\"}"
+    },
+    {
+      "id": "estimated-skill-budget",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"estimated skill use retains budget until reconciled; provider counts remain authoritative\"}"
+    },
+    {
+      "id": "optional-skill-budget",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"optional skill reservation, stage extension, idempotency and protected Run budget\"}"
+    },
+    {
+      "id": "optional-skill-interruption",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real gateway death after optional skill reservation, fenced recovery, same-role retry and completed designer advisory\"}\n{\"status\":\"passed\",\"scope\":\"ledger enforces recovery limit using synthetic interrupted events\"}"
+    },
+    {
+      "id": "optional-skill-budget-role",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"optional skill budget accommodates reported use above the original reservation\"}"
+    },
+    {
+      "id": "optional-skill-budget-block",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"bounded optional skill denial, no duplicate retry and controlled recovery\"}"
+    },
+    {
+      "id": "optional-skill-budget-estimated",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real role claim, skill load, bounded estimate hold and provider reconciliation\"}"
+    },
+    {
+      "id": "run-metrics-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":65,\"scope\":\"read-only-run-metrics-fixtures\"}"
+    },
+    {
+      "id": "install-retry-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"readyAfterDependenciesVerified\":true,\"symlinkVerified\":true,\"coverage\":\"interrupted copy, failed hook and blocked preflight recover without duplicate hooks or overwriting changed source or target\"}"
+    },
+    {
+      "id": "delivery-role-review",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"required designer and frontend delivery dimensions and current evidence bindings\"}"
+    },
+    {
+      "id": "adapter-coverage-status",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"distinct project identities, Run and artifact ownership, legacy and current bundle status, actual Gate 3 and failure precedence\"}"
+    },
+    {
+      "id": "project-adapter",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"framework and ambiguous adapter indicators\"}"
+    },
+    {
+      "id": "project-scan",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"scan limits, exact boundaries and ignored directories\"}"
+    },
+    {
+      "id": "project-adapter-integration",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Router-controlled adapter recommendations on isolated project fixtures\"}"
+    },
+    {
+      "id": "prebaseline-build-dependency-state",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"dependency root absence, installation, nested-content limit, non-directory and external link\"}"
+    },
+    {
+      "id": "existing-reference-resolution",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"public paths, TypeScript imports, aliases, workspace sources and cache invalidation\"}"
+    },
+    {
+      "id": "existing-resource-access",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"inaccessible candidate paths cannot masquerade as absent\"}"
+    },
+    {
+      "id": "explicit-link-boundary",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"explicit Run-local symlink input hashes only Run-internal targets\"}"
+    },
+    {
+      "id": "run-input-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"business input races reject before admission; ledger projection temporary files do not interrupt scheduling\"}"
+    },
+    {
+      "id": "existing-runtime-comparison",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"bounded screen and resource observations without inferring equivalence\"}"
+    },
+    {
+      "id": "host-skill-resolution",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"locked aliases selected consistently without overwriting installed versions\"}"
+    },
+    {
+      "id": "runtime-drift-review-context",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"complete source, visual, functional and resource judgments stay evidence-bound and cannot authorize continuation\"}"
+    },
+    {
+      "id": "existing-runtime-watch",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"declared local runtime entry drift and bounded uncertainty\"}"
+    },
+    {
+      "id": "existing-runtime-resource-observation",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"bounded existing-resource timing observations without network requests\"}"
+    },
+    {
+      "id": "publication-bundle",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"bounded multi-file preflight, partial rollback, retry, tamper and symlink refusal\"}"
+    },
+    {
+      "id": "baseline-approval-lock",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"cross-process serialization, crash release and symlink rejection\"}"
+    },
+    {
+      "id": "existing-role-context",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"existing-role-context\"}"
+    },
+    {
+      "id": "prebaseline-import-routing",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-resource-probe",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"bounded loopback HEAD signals, no redirects and unknown timeout\"}"
+    },
+    {
+      "id": "prebaseline-source-matching",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"identical source hashes cannot falsely prove individual response identity\"}"
+    },
+    {
+      "id": "prebaseline-independent-review-inputs",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"bounded independent-review inputs do not authorize baseline and reject stale or incomplete evidence\"}"
+    },
+    {
+      "id": "reviewed-import-exceptions",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"reviewed import exception evidence, source and candidate freshness\"}"
+    },
+    {
+      "id": "design-catalog",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"pinned catalog search, bounded inputs, changed data and untracked module rejection\"}"
+    },
+    {
+      "id": "design-catalog-role",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":788,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+    },
+    {
+      "id": "design-catalog-budget",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":804,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+    },
+    {
+      "id": "design-catalog-instructions-only",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"catalog instructions alone cannot be claimed as applied source\"}"
+    },
+    {
+      "id": "design-catalog-restore",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":789,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+    },
+    {
+      "id": "ledger-projection-transient",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"committed projection gap and persistent divergence\"}"
+    },
+    {
+      "id": "reviewed-import-final-build",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"actual declared build and verification bundle; Router authorization stubbed in isolated copy\"}"
+    },
+    {
+      "id": "prebaseline-independent-batches",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"independent-import-review-batches\",\"elapsedMs\":106893,\"finalStatusMs\":2969,\"fixtureRoleTokens\":300}"
+    },
+    {
+      "id": "reviewed-import-existing-gate3",
+      "status": "passed",
+      "detail": "site ok\nsources ok\ndependencies ok\n{\"status\":\"passed\",\"coverage\":\"real existing HTML, two browser viewports, baseline freeze, scope, functional freeze and synthetic baseline/product/design role jobs, actual taste skill load, simulated visual and Demo confirmations, real Demo interaction, direct-code handoff, actual Gate 2, protected-file checks, real formal interaction and desktop/mobile strict parity; external paths and invalid evidence rejected\",\"finalGate\":{\"gate3\":\"passed\",\"responsiveWidths\":9,\"finalRoleCount\":6},\"resourceVerification\":{\"status\":\"reviewed-out-of-scope\",\"pending\":[]},\"result\":{\"baseline\":\"$TEST_PROJECT/.apex/runs/existing/existing-baseline.json\",\"routes\":1,\"screens\":2,\"apiSamples\":0,\"resourceCoverage\":{\"status\":\"unverified\",\"unresolvedCount\":1},\"reusedIntegrityEntries\":5}}"
+    },
+    {
+      "id": "prebaseline-independent-stale-queue",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-independent-stale-running",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-independent-failure-retry",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-independent-disagree",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-independent-crash-reconcile",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-document-source-browser",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-independent-review-handoff",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-build-stale-success",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-identical-source-browser",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-build-dependency-recovery",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-build-dependency-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-same-service-recovery",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-head-only-no-loop",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "prebaseline-role-policy-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-policy-change-during-observation\"}\n{\"status\":\"passed\",\"test\":\"prebaseline-import-routing\"}"
+    },
+    {
+      "id": "local-listener-observation",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"local-listener-observation\"}"
+    },
+    {
+      "id": "prebaseline-review-batches",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-review-batches\"}"
+    },
+    {
+      "id": "prebaseline-batch-runtime",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"test\":\"prebaseline-batch-runtime\"}"
+    },
+    {
+      "id": "design-contract-evidence",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":6,\"scope\":\"design-contract-source-integrity\"}"
+    },
+    {
+      "id": "visual-skill-decision",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Skill rule to selected design decisions; semantic judgment remains human\"}"
+    },
+    {
+      "id": "motion-skill-selection",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"motion compilation consumes actual designer Skill evidence\"}"
+    },
+    {
+      "id": "motion-optional-skill-selection",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"motion compilation consumes actual designer Skill evidence\"}"
+    },
+    {
+      "id": "visual-revision-binding",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":9}"
+    },
+    {
+      "id": "demo-design-handoff",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"confirmed visual plan to Demo handoff and legacy compatibility\"}"
+    },
+    {
+      "id": "role-summary-binding",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":15}"
+    },
+    {
+      "id": "bridge-confirmation-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"bridge and invocation confirmation model\"}"
+    },
+    {
+      "id": "product-to-visual-handoff",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"controlled product and visual role jobs, actual taste load, visual compilation and combined approval; synthetic content and user confirmation\",\"roles\":[\"product-manager\",\"senior-project-manager\"]}"
+    },
+    {
+      "id": "implementation-registration-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":7}"
+    },
+    {
+      "id": "responsive-evidence",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"screenshot binding, observed horizontal overflow and offscreen bound main\"}"
+    },
+    {
+      "id": "state-observation-diagnostic",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"state observation failure reasons and successful observation\"}"
+    },
+    {
+      "id": "verification-policy",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":11}"
+    },
+    {
+      "id": "controlled-output-ledger",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":10}"
+    },
+    {
+      "id": "api-sample-schema",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"API sample validation and unsupported-keyword rejection\"}"
+    },
+    {
+      "id": "api-case-coverage",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"multiple distinct API cases and endpoint coverage\"}"
+    },
+    {
+      "id": "api-contract-evidence",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"API contract, schema, and sample invalidation\"}"
+    },
+    {
+      "id": "api-http-observation",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"real local HTTP and synthetic operation receipts\"}"
+    },
+    {
+      "id": "quality-measurement",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":15,\"scope\":\"synthetic report; real npm subprocess\"}"
+    },
+    {
+      "id": "quality-workflow",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":8,\"scope\":\"synthetic workflow state and receipts\"}"
+    },
+    {
+      "id": "industry-review-progress",
       "status": "passed",
       "detail": "{\"status\":\"passed\",\"checks\":4}"
     },
     {
+      "id": "visual-quality-evidence",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":3,\"scope\":\"synthetic provenance fixture\"}"
+    },
+    {
+      "id": "implementation-coverage-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":9}"
+    },
+    {
+      "id": "formal-route-coverage-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":7}"
+    },
+    {
+      "id": "formal-task-coverage-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":33}"
+    },
+    {
+      "id": "requirement-review-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":18,\"scope\":\"criterion and revision coverage with evidence linkage; semantic assessment remains a product role judgment\"}"
+    },
+    {
+      "id": "runtime-baseline-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":10}"
+    },
+    {
+      "id": "stitch-capabilities-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"image-tool discovery does not claim an unimplemented native submission adapter\"}"
+    },
+    {
+      "id": "stitch-poll-policy",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"bounded exponential polling delay and invalid state rejection\"}"
+    },
+    {
+      "id": "stitch-resource-binding-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Stitch Screen and named export resources are bound to the selected project\"}"
+    },
+    {
+      "id": "stitch-job-binding-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"Run-local job path and durable Stitch project, Screen and input identity\"}"
+    },
+    {
+      "id": "visual-reference-chart-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":27}"
+    },
+    {
+      "id": "stitch-screen-binding-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":14}"
+    },
+    {
+      "id": "external-submission-intent",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":6}"
+    },
+    {
+      "id": "external-submission-concurrency",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":5,\"scope\":\"two concurrent local processes; no external calls\"}"
+    },
+    {
+      "id": "project-external-registry",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"temporary and timed-out ledger locks, safe retry, concurrent Runs, cancellation, ready observation, legacy job and orphan reservation; no remote calls\"}"
+    },
+    {
+      "id": "project-external-observation-crash",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"process death and out-of-order projection after Run observation commit; no remote calls\"}"
+    },
+    {
+      "id": "stitch-upload-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":14,\"scope\":\"fake-browser-upload-failure-and-fill-failure\"}"
+    },
+    {
+      "id": "stitch-adaptation",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":10,\"scope\":\"synthetic receipt and confirmed-Demo binding\"}"
+    },
+    {
+      "id": "stitch-submission-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"controlled router, identity binding, ready observation, submit timeout and cancellation\"}"
+    },
+    {
+      "id": "stitch-ready-publication-crash",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"after-job-write\"}"
+    },
+    {
+      "id": "stitch-publication-crash-after-prepare",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"after-prepare\"}"
+    },
+    {
+      "id": "stitch-publication-crash-after-observation",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"after-observation\"}"
+    },
+    {
+      "id": "stitch-publication-crash-after-output-registration",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"after-output-registration\"}"
+    },
+    {
+      "id": "stitch-publication-crash-after-receipt",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"after-receipt\"}"
+    },
+    {
+      "id": "stitch-publication-crash-recovery-interrupted",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"recovery-interrupted\"}"
+    },
+    {
+      "id": "codex-lifecycle-hook-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"continuation, exact host bridge, unique legacy prefix and ambiguous multi-run isolation\"}"
+    },
+    {
+      "id": "role-advisory-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"selectedRoles\":[\"product-manager\",\"backend-architect\",\"senior-project-manager\"]}"
+    },
+    {
+      "id": "role-quality-evaluation",
+      "status": "passed",
+      "detail": "{\"schemaVersion\":\"1.0\",\"status\":\"passed\",\"score\":100,\"threshold\":85,\"roles\":17,\"scenarios\":3,\"failures\":[]}"
+    },
+    {
+      "id": "run-ledger-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":9}"
+    },
+    {
+      "id": "rebaseline-claim-race",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"races\":8,\"scope\":\"cross-process revision transaction and Agent dispatch exclusion\"}"
+    },
+    {
+      "id": "agent-runtime-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":66}"
+    },
+    {
+      "id": "required-visual-skill-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"skill discovery, role restrictions, content hashes and loading\"}"
+    },
+    {
+      "id": "visual-role-skill-integration",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":54}"
+    },
+    {
+      "id": "visual-role-locked-alias",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"coverage\":\"UI designer loads the locked shared alias with custom CODEX_HOME and a different local version\"}"
+    },
+    {
+      "id": "preflight-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"scope\":\"optional design skills absent and mandatory taste provenance\"}"
+    },
+    {
+      "id": "visual-sandbox-writer-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":6}"
+    },
+    {
+      "id": "visual-sandbox-runtime-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":20}"
+    },
+    {
+      "id": "interactive-demo-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":54}"
+    },
+    {
+      "id": "demo-source-compiler-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":16}"
+    },
+    {
+      "id": "runtime-visual-baseline-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":7}"
+    },
+    {
+      "id": "visual-source-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":9}"
+    },
+    {
+      "id": "asset-materializer-contract",
+      "status": "passed",
+      "detail": "{\"status\":\"passed\",\"checks\":8}"
+    },
+    {
       "id": "runtime-materializer-contract",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"checks\":3}"
+      "detail": "{\"status\":\"passed\",\"checks\":5}"
     },
     {
       "id": "scope-boundary-contract",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"cases\":[\"localized-schema\",\"affected-node-closure\",\"source-selection-closure\",\"affected-only-presentation\",\"protected-presentation-non-republication\",\"protected-file-hash\",\"protected-visual-zero-diff\"]}"
+      "detail": "{\"status\":\"passed\",\"cases\":[\"localized-schema\",\"affected-node-closure\",\"source-selection-closure\",\"affected-only-presentation\",\"sitewide-page-coverage\",\"protected-presentation-non-republication\",\"protected-file-hash\",\"protected-visual-zero-diff\"]}"
     },
     {
       "id": "portable-install-contract",
       "status": "passed",
-      "detail": "{\"passed\":true,\"preflightStatus\":\"blocked\",\"routerChecks\":52,\"lifecycleHookChecks\":8}"
+      "detail": "{\"passed\":true,\"preflightStatus\":\"blocked\",\"routerChecks\":52,\"catalog\":\"verified-and-searched\"}"
+    },
+    {
+      "id": "preflight-source-lock",
+      "status": "passed",
+      "detail": "2 host Skills are source-locked and ready"
     },
     {
       "id": "package-manifest",

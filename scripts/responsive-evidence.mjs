@@ -55,6 +55,10 @@ export function responsiveEvidenceFailures(runDir, capture, receipts, matrix, re
     }
     if (!observed) failures.push(`state screenshot is not from the current formal capture: ${item.name}`);
     else if (item.name === 'default') checkMain(observed, `state:${item.name}`);
+    else {
+      const state = observed.stateObservation;
+      if (state?.name !== item.name || typeof state.selector !== 'string' || !state.selector.trim() || typeof state.textIncludes !== 'string' || !state.textIncludes.trim() || state.count !== 1 || state.visible !== true || state.inViewport !== true || state.opaque !== true || state.matched !== true) failures.push(`state screenshot lacks a matching visible browser observation: ${item.name}`);
+    }
   }
   return failures;
 }

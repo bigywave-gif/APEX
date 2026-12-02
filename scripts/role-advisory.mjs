@@ -17,6 +17,10 @@ import { preserveRoleManifest } from './role-manifest-archive.mjs';
 import { PREBASELINE_REVIEWER_ID, prebaselineReviewContext, prebaselineReviewBatchPlan, validatePrebaselineImportReviews, validatePrebaselineBatchReviews } from './prebaseline-import-review.mjs';
 import { controlledOutput } from './verification-policy.mjs';
 import { existingRoleContext, validateExistingRoleFindings } from './existing-role-context.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
+import { validateDeliveryRoleReview } from './delivery-role-review.mjs';
+import { loadDesignCatalogResult } from './design-catalog.mjs';
+import { registeredProductInputs } from './role-summary-binding.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const registryFile = path.join(apexRoot, 'registry', 'agency-role-registry.json');
@@ -53,6 +57,7 @@ function hash(file) { return `sha256:${crypto.createHash('sha256').update(fs.rea
 // This deliberately uses a conservative, deterministic byte floor so the
 // budget and audit trail remain reproducible from frozen Run artifacts.
 function tokenFloor(value) { return Math.max(1, Math.ceil(Buffer.byteLength(value) / 4)); }
+function prebaselineOutputReserve(context) { return 1000 + 180 * context.unresolvedImports.length + 100 * context.unresolvedImports.reduce((sum, item) => sum + item.occurrences.total, 0); }
 function advisoryTokenFloors(runDir, bindings, advisory, stage, reviewContext = null, existingContext = null) {
   if (stage === 'prebaseline') return { input: tokenFloor(JSON.stringify(reviewContext)), output: tokenFloor(JSON.stringify(advisory)) };
   const input = bindings.reduce((total, binding) => {
@@ -89,7 +94,12 @@ function requiredRoleIds(registry, state, stage) {
     return [...core, ...conditional].map(role => role.id);
   }
   const ids = matching.map(role => role.id);
-  if (stage === 'verify' && state.roleChain?.confirmationModel === 'two-confirmations' && !ids.includes('product-manager')) ids.push('product-manager');
+  if (stage === 'verify' && state.roleChain?.confirmationModel === 'two-confirmations') {
+    for (const roleId of ['product-manager', 'ui-designer', 'frontend-engineer']) {
+      if (!registry.roles.some(role => role.id === roleId)) die(`final review requires the registered ${roleId} role`);
+      if (!ids.includes(roleId)) ids.push(roleId);
+    }
+  }
   return ids;
 }
 function currentManifest(runDir) {
@@ -134,10 +144,23 @@ function currentSelectionInputs(runDir, stage) {
   }
   const registry = read(registryFile); const baseRoles = requiredRoleIds(registry, state, stage); const selectedRoles = reviewContexts ? Object.keys(reviewContexts) : baseRoles; delete state.__runDir;
   if (!selectedRoles.length) die(`no role is eligible for ${stage}/${state.track}`);
+  if (state.roleChain?.confirmationModel === 'two-confirmations') {
+    const required = { gate1: 'product-manager', visual: 'ui-designer', implementation: 'frontend-engineer' }[stage];
+    if (required && !selectedRoles.includes(required)) die(`${stage} role registry must select the required ${required}`);
+  }
   const bindings = (stageArtifacts[stage] || []).flatMap(artifact => {
     const reference = state.artifacts?.[artifact]; const file = reference && path.resolve(runDir, reference);
     return file && file.startsWith(`${path.resolve(runDir)}${path.sep}`) && fs.existsSync(file) ? [{ artifact, path: reference, sha256: hash(file) }] : [];
   });
+  if (stage === 'visual') {
+    try {
+      const product = registeredProductInputs(state, runDir);
+      if (product.length && (!controlledOutput(runDir, state.artifacts.gate1PresentationManifest, ['contract-recorder.mjs'], [], ['analyze_requirement']) ||
+          !controlledOutput(runDir, state.artifacts.roleDecisionSummaries.gate1, ['role-advisory.mjs'], [], ['analyze_requirement']))) throw new Error('product manifest or Gate 1 role summary lacks its controlled receipt');
+      bindings.push(...product);
+    }
+    catch (error) { die(`visual role requires the registered product handoff: ${error.message}`); }
+  }
   let existingContext = null;
   if (state.track === 'existing' && state.roleChain?.confirmationModel === 'two-confirmations' && ['gate1', 'visual'].includes(stage)) {
     try { existingContext = existingRoleContext(runDir, state); } catch (error) { die(`Existing role requires current visual baseline evidence: ${error.message}`); }
@@ -156,11 +179,11 @@ function currentSelectionInputs(runDir, stage) {
   }
   const configuredStageBudget = { lite: 6000, standard: 12000, full: 24000 }[state.scope] || 12000;
   const inputFloor = reviewContext ? tokenFloor(JSON.stringify(reviewContext)) : reviewContexts ? Math.max(...Object.values(reviewContexts).map(item => tokenFloor(JSON.stringify(item)))) : bindings.reduce((total, binding) => total + tokenFloor(fs.readFileSync(path.resolve(runDir, binding.path))), 0) + (existingContext ? tokenFloor(JSON.stringify(existingContext)) : 0);
-  const outputReserve = reviewContext ? 1000 + 180 * reviewContext.unresolvedImports.length : 1000;
+  const outputReserve = reviewContext ? prebaselineOutputReserve(reviewContext) : 1000;
   const perAgentBudget = Math.max(1000, Math.floor(configuredStageBudget / selectedRoles.length), inputFloor + outputReserve);
   const tasteBinding = stage === 'visual' && selectedRoles.includes('ui-designer') ? resolveTasteSkill() : null;
   const requiredSkillFloor = tasteBinding ? tokenFloor(fs.readFileSync(tasteBinding.path)) : 0;
-  const perRole = Object.fromEntries(selectedRoles.map(roleId => [roleId, reviewContexts ? Math.max(1000, tokenFloor(JSON.stringify(reviewContexts[roleId])) + 1000 + 180 * reviewContexts[roleId].unresolvedImports.length) : roleId === 'ui-designer' && tasteBinding ? Math.max(perAgentBudget, inputFloor + requiredSkillFloor + 1000) : perAgentBudget]));
+  const perRole = Object.fromEntries(selectedRoles.map(roleId => [roleId, reviewContexts ? Math.max(1000, tokenFloor(JSON.stringify(reviewContexts[roleId])) + prebaselineOutputReserve(reviewContexts[roleId])) : roleId === 'ui-designer' && tasteBinding ? Math.max(perAgentBudget, inputFloor + requiredSkillFloor + 1000) : perAgentBudget]));
   const baseStageBudget = Math.max(configuredStageBudget, Object.values(perRole).reduce((sum, value) => sum + value, 0) + 2500);
   // Archived stage executions already include revisions and repairs. Count
   // each once so a visual revision does not receive two extra allowances.
@@ -210,8 +233,9 @@ function select(runDir, stage) {
     const roleReviewContext = reviewContexts?.[roleId] || reviewContext;
     const role = registry.roles.find(item => item.id === (stage === 'prebaseline' ? 'codebase-onboarding-engineer' : roleId));
     const productVerification = stage === 'verify' && roleId === 'product-manager' && stateFor(runDir).roleChain?.confirmationModel === 'two-confirmations';
+    const deliveryVerification = stage === 'verify' && ['ui-designer', 'frontend-engineer'].includes(roleId) && stateFor(runDir).roleChain?.confirmationModel === 'two-confirmations';
     const skillBindings = [...(stageSkillBindings[stage] || []), ...(roleId === 'ui-designer' && tasteSkill ? ['taste-skill'] : [])];
-    const agent = registerAgent(runDir, { agentId: roleId, vocation: stage === 'prebaseline' ? 'codebase-onboarding-engineer' : roleId, stage, capabilityVersion: registry.upstream.commit, metadata: { standards: stage === 'prebaseline' ? ['source-bound-import-assessment', 'judgment-is-not-an-exception'] : role?.standards || [], inputs: stage === 'prebaseline' ? ['unresolvedImportInspection'] : productVerification ? ['intentBrief', 'experienceStrategy', 'visualSandboxFiles', 'implementationMap', 'runtimeStateMatrix', 'evidenceProvenance', ...(fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) ? ['requirementRevisions'] : [])] : role?.inputs || [], outputs: stage === 'prebaseline' ? ['importReviews'] : productVerification ? ['productReview', 'requirementReview', 'requestCoverage'] : role?.outputs || [], skillBindings } });
+    const agent = registerAgent(runDir, { agentId: roleId, vocation: stage === 'prebaseline' ? 'codebase-onboarding-engineer' : roleId, stage, capabilityVersion: registry.upstream.commit, metadata: { standards: stage === 'prebaseline' ? ['source-bound-import-assessment', 'judgment-is-not-an-exception'] : deliveryVerification ? (roleId === 'ui-designer' ? ['approved-demo-visual-review', 'responsive-state-review'] : ['formal-frontend-runtime-review', 'approved-source-parity']) : role?.standards || [], inputs: stage === 'prebaseline' ? ['unresolvedImportInspection'] : productVerification ? ['intentBrief', 'experienceStrategy', 'visualSandboxFiles', 'implementationMap', 'runtimeStateMatrix', 'evidenceProvenance', ...(fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) ? ['requirementRevisions'] : [])] : deliveryVerification ? ['visualSandboxFiles', 'implementationMap', 'runtimeStateMatrix', 'evidenceProvenance', 'verificationBundle'] : role?.inputs || [], outputs: stage === 'prebaseline' ? ['importReviews'] : productVerification ? ['productReview', 'requirementReview', 'requestCoverage'] : deliveryVerification ? [roleId === 'ui-designer' ? 'visual-delivery-review' : 'frontend-delivery-review'] : role?.outputs || [], skillBindings } });
     const payload = { roleId, stage, agentSessionId: agent.sessionId, skillBindings, ...(existingContext ? { existingContext } : {}), ...(roleId === 'ui-designer' && tasteSkill ? { tasteSkill } : {}), ...(roleReviewContext ? { reviewContext: roleReviewContext, reviewPolicy: 'judgment-only-no-baseline-exception' } : {}), ...(tokenBudget.repairEpoch > 0 ? { budgetRecovery: true } : {}), inputBindings: bindings, registrySha256: selection.registry.sha256, tokenBudget: selection.tokenBudget.perRole[roleId], stageTokenBudget: selection.tokenBudget.stage };
     // A deterministic identity lets a replay reconstruct a selection after a
     // crash between durable job creation and the compatibility-file write.
@@ -269,6 +293,7 @@ function recordChecked(runDir, stage, selection, advisory) {
   }
   if (selection.inputBindings.some(item => !advisory.inputBindings.some(binding => binding.artifact === item.artifact))) die('advisory must bind every current stage input artifact');
   assertFindingEvidenceBindings(selection, advisory);
+  if (stage === 'verify' && stateFor(runDir).roleChain?.confirmationModel === 'two-confirmations' && ['ui-designer', 'frontend-engineer'].includes(advisory.roleId)) validateDeliveryRoleReview(advisory.roleId, advisory.deliveryReview, selection.inputBindings);
   if (stage === 'baseline' && advisory.roleId === 'existing-baseline-analyst' && stateFor(runDir).roleChain?.confirmationModel === 'two-confirmations') {
     const state = stateFor(runDir), baseline = read(path.join(runDir, state.artifacts.existingBaseline));
     if (baseline.codeReference?.resourceReviewProtocol === '1.0') validateResourceReviews(read(path.join(runDir, state.artifacts.codeReference)), advisory.resourceReviews);
@@ -322,6 +347,11 @@ function recordChecked(runDir, stage, selection, advisory) {
       const reported = new Map(usage.map(item => [`${item.name}:${item.sha256}`, item]));
       if (reported.size !== usage.length || reported.size !== unique.size || [...unique.keys()].some(key => !reported.has(key))) die('agent must report each optional skill actually loaded in the current attempt, and may not claim unloaded skills');
       for (const item of usage) if (!item.rationale?.trim() || !['applied', 'not-applicable'].includes(item.decision) || !Array.isArray(item.appliedRules) || (item.decision === 'applied' && !item.appliedRules.some(rule => typeof rule === 'string' && rule.trim()))) die('optional skill usage must state its decision, rationale and applicable rules');
+      if (stage === 'visual' && advisory.roleId === 'ui-designer' && usage.some(item => item.name === 'ui-ux-pro-max-catalog' && item.decision === 'applied')) {
+        const applied = usage.filter(item => item.name === 'ui-ux-pro-max-catalog' && item.decision === 'applied');
+        const current = applied.some(item => { try { return Boolean(loadDesignCatalogResult(runDir, job, advisory.execution.leaseToken, item.sha256)); } catch { return false; } });
+        if (!current) die('applied design catalog requires a current controlled query result; loading its instructions alone is insufficient');
+      }
     }
     const staged = `${output}.${crypto.randomUUID()}.pending`;
     write(staged, advisory);
@@ -442,6 +472,10 @@ function summarize(runDir, stage) {
   const requirementSection = requirementReview.length ? `\n\n## 需求与验收逐项复核\n需求记录覆盖判断：${requestCoverage?.rationale || '无'}。\n${requirementReview.map(item => `- ${item.criterion}：${item.verdict}；任务 ${item.productTasks.join('、') || '无'}；实施 ${item.implementationTargets.join('、') || '无'}；证据 ${item.evidenceIds.join('、')}；${item.rationale}；${item.implementationRationale}。`).join('\n')}${revisionSection ? `\n\n### 用户调整复核\n${revisionSection}` : ''}` : '';
   const summary = `# ${stage} 角色决策摘要\n\n## 角色标注的事实与依据\n${facts.length ? facts.join('\n') : '- 无新增事实。'}\n\n这些标注关联当前输入证据，不代表独立事实核验。\n\n## 推断\n${inferences.length ? inferences.join('\n') : '- 无新增推断。'}\n\n## 选择与理由\n${recommendations.length ? recommendations.join('\n') : '- 无新增建议。'}${skillSection}${productSection}${requirementSection}\n\n## 角色边界\n这些结论仅作为 APEX 内部 advisory；Router 仍是唯一状态、Gate 与实施授权方，用户只在当前 Gate 汇总确认。\n`;
   const summaryFile = path.join(stageDirectory(runDir, stage), 'role-decision-summary.md');
+  withBaselineApprovalLock(runDir, () => {
+  const currentState = stateFor(runDir);
+  if (['baseline', 'gate1', 'visual'].includes(stage) && currentState.locks?.visualPlanApproved) die('approved role evidence cannot be overwritten; revise through Router');
+  if (JSON.stringify(loadSelection(runDir, stage)) !== JSON.stringify(selection) || entries.some(entry => JSON.stringify(read(entry.file)) !== JSON.stringify(entry.advisory))) die('role selection or advisory changed before summary publication');
   fs.mkdirSync(path.dirname(summaryFile), { recursive: true });
   fs.writeFileSync(summaryFile, summary);
   const manifest = currentManifest(runDir);
@@ -455,6 +489,7 @@ function summarize(runDir, stage) {
   if (fs.existsSync(manifestPath) && fs.readFileSync(manifestPath, 'utf8') !== `${JSON.stringify(manifest, null, 2)}\n`) preserveRoleManifest(runDir, 'role-advisory-manifest.json', path.join(runDir, 'invalidated', `${Date.now()}-role-summary-${crypto.randomUUID()}`), 'role-summary-updated');
   write(manifestPath, manifest); validate('role-advisory-manifest.schema.json', manifestPath);
   const state = stateFor(runDir); state.artifacts.roleAdvisoryManifest = 'role-advisory-manifest.json'; state.artifacts.roleDecisionSummaries ||= {}; state.artifacts.roleDecisionSummaries[stage] = relative(runDir, summaryFile); saveState(runDir, state);
+  });
   console.log(JSON.stringify({ stage, summary: summaryFile, manifest: path.join(runDir, 'role-advisory-manifest.json'), roles: selection.selectedRoles }));
 }
 function verify(runDir, stage) {

@@ -66,6 +66,11 @@ try {
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'evidence/stitch-ui-import.json'))).stage, 'submission-uncertain');
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'stitch-job.json'))).status, 'submission-uncertain');
   const pendingIntent = externalSubmissionIntents(dir).filter(item => item.operation !== 'upload'); assert.equal(pendingIntent.length, 1); assert.equal(pendingIntent[0].status, 'submission-uncertain'); assert.equal(pendingIntent[0].intentId, JSON.parse(fs.readFileSync(path.join(dir, 'stitch-job.json'))).intentId);
+  const outsideJob = path.join(project, 'outside-job.json'); fs.writeFileSync(outsideJob, fs.readFileSync(path.join(dir, 'stitch-job.json')));
+  const binding = (job, projectId, screenId) => { const auth = ok(invoke('apex-router.mjs', ['authorize', project, runId, session, 'observe_stitch']), 'authorize observation'); return invoke('apex-action.mjs', ['run', project, runId, session, auth.authorizationRef, 'observe_stitch', 'stitch-sync.mjs', 'bind-screen', dir, job, projectId, screenId]); };
+  const wrongProject = binding(path.join(dir, 'stitch-job.json'), 'other-project', 'screen-a'); assert.notEqual(wrongProject.status, 0); assert.match(wrongProject.stderr, /project differs/);
+  const escaped = binding(outsideJob, 'fixture', 'screen-a'); assert.notEqual(escaped.status, 0); assert.match(escaped.stderr, /inside the current Run/);
+  assert.equal(JSON.parse(fs.readFileSync(outsideJob)).status, 'submission-uncertain');
   const jobFile = path.join(dir, 'stitch-job.json'), evidenceForRecovery = path.join(dir, 'evidence/stitch-ui-import.json');
   const jobBytes = fs.readFileSync(jobFile), evidenceBytes = fs.readFileSync(evidenceForRecovery);
   fs.rmSync(jobFile); fs.rmSync(evidenceForRecovery);
@@ -85,6 +90,30 @@ try {
   const incompleteResumeCalls=fs.readFileSync(log,'utf8').trim().split('\n').slice(incompleteResumeStart).map(JSON.parse);assert.equal(incompleteResumeCalls.some(args=>args.includes('upload')||args.includes('fill')||args.includes('click')||args.includes('screenshot')),false,'incomplete page probe must block resumed observation and external actions');
   const observedReplay = action(); assert.equal(observedReplay.status, 0, 'observed submission should only resume observation');
   assert.match(JSON.parse(fs.readFileSync(evidenceFile)).note,/remote job readiness requires/);
+  const validBinding = binding(jobFile, 'fixture', 'screen-a'); assert.equal(validBinding.status, 0, validBinding.stderr); assert.equal(JSON.parse(validBinding.stdout).status, 'bound');
+  assert.equal(externalSubmissionIntents(dir).find(item=>item.intentId===pendingIntent[0].intentId).status,'submission-uncertain','local binding alone must not mark the remote submission ready');
+  if (process.env.TEST_STITCH_BIND_AND_OBSERVE === '1') {
+    const mock = path.join(project, 'mock-stitch-rpc.cjs'); fs.writeFileSync(mock, `global.fetch=async()=>{require('fs').appendFileSync(process.env.TEST_STITCH_RPC_LOG,'call\\n');return {ok:true,json:async()=>({result:{structuredContent:{name:'projects/fixture/screens/screen-a',htmlCode:{name:'projects/fixture/files/html',downloadUrl:'https://fixture.invalid/screen.html'},screenshot:process.env.TEST_STITCH_PARTIAL_RESOURCE==='1'?{downloadUrl:'https://fixture.invalid/preview.png'}:{name:process.env.TEST_STITCH_CROSS_RESOURCE==='1'?'projects/other/files/image':'projects/fixture/files/image'}}}})};};`);
+    env.STITCH_API_KEY='fixture';env.TEST_STITCH_RPC_LOG=path.join(project,'stitch-rpc.log'); env.NODE_OPTIONS=[process.env.NODE_OPTIONS,'--require='+JSON.stringify(mock)].filter(Boolean).join(' ');
+    if (process.env.TEST_STITCH_CROSS_ONLY === '1') {
+    env.TEST_STITCH_CROSS_RESOURCE='1';const badAuth=ok(invoke('apex-router.mjs',['authorize',project,runId,session,'observe_stitch']),'authorize mismatched resource');
+    const badResource=invoke('apex-action.mjs',['run',project,runId,session,badAuth.authorizationRef,'observe_stitch','stitch-sync.mjs','await-screen',dir,jobFile,'1']);delete env.TEST_STITCH_CROSS_RESOURCE;
+    assert.notEqual(badResource.status,0);assert.match(badResource.stderr,/resource differs from the selected project/);assert.equal(externalSubmissionIntents(dir).find(item=>item.intentId===pendingIntent[0].intentId).status,'submission-uncertain');
+    } else {
+    env.TEST_STITCH_PARTIAL_RESOURCE='1';const pendingAuth=ok(invoke('apex-router.mjs',['authorize',project,runId,session,'observe_stitch']),'authorize pending observation');
+    const pending=invoke('apex-action.mjs',['run',project,runId,session,pendingAuth.authorizationRef,'observe_stitch','stitch-sync.mjs','await-screen',dir,jobFile,'1']);delete env.TEST_STITCH_PARTIAL_RESOURCE;
+    assert.equal(pending.status,0,'an incomplete remote result is a successful observation, not an operation failure');assert.equal(JSON.parse(pending.stdout).status,'pending');
+    const pendingState=ok(invoke('apex-router.mjs',['status',project,runId,session]),'status after pending observation');assert.equal(pendingState.integrity.status,'consistent');assert.ok(['wait-stitch-observation','observe-stitch-candidate'].includes(pendingState.executionDirective?.currentStep?.id),'Router must wait or observe the existing Screen, not resubmit');assert.equal(externalSubmissionIntents(dir).find(item=>item.intentId===pendingIntent[0].intentId).status,'submission-uncertain');
+    const pendingResult=JSON.parse(pending.stdout), beforeWaiting=fs.readFileSync(env.TEST_STITCH_RPC_LOG,'utf8');
+    if(Date.parse(pendingResult.nextObservationAt)>Date.now()){const waitAuth=ok(invoke('apex-router.mjs',['authorize',project,runId,session,'observe_stitch']),'authorize observation wait');const waiting=ok(invoke('apex-action.mjs',['run',project,runId,session,waitAuth.authorizationRef,'observe_stitch','stitch-sync.mjs','await-screen',dir,jobFile,'1']),'wait without polling');assert.equal(waiting.status,'waiting');assert.equal(fs.readFileSync(env.TEST_STITCH_RPC_LOG,'utf8'),beforeWaiting,'backoff must avoid another remote request');}
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(pendingResult.nextObservationAt)-Date.now())+30));
+    const dueStatus=ok(invoke('apex-router.mjs',['status',project,runId,session]),'status when observation is due');assert.equal(dueStatus.executionDirective?.currentStep?.id,'observe-stitch-candidate');assert.equal(dueStatus.executionDirective?.currentStep?.authorizationAction,'observe_stitch');
+    const auth=ok(invoke('apex-router.mjs',['authorize',project,runId,session,'observe_stitch']),'authorize ready observation');
+    const observed=ok(invoke('apex-action.mjs',['run',project,runId,session,auth.authorizationRef,'observe_stitch','stitch-sync.mjs','await-screen',dir,jobFile,'1']),'observe bound screen');
+    assert.equal(observed.status,'ready'); assert.equal(externalSubmissionIntents(dir).find(item=>item.intentId===pendingIntent[0].intentId).status,'ready');
+    assert.equal(ok(invoke('apex-router.mjs',['status',project,runId,session]),'status after observation').integrity.status,'consistent');
+    }
+  } else {
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(calls.filter(args => args.includes('click') && args.includes('submit')).length, 1, 'ambiguous submit must never be repeated');
   fs.rmSync(path.join(dir, 'visual-sandbox-runtime.json'));
@@ -92,5 +121,7 @@ try {
   const receipt = JSON.parse(fs.readFileSync(path.join(dir, 'cancellation-receipt.json')));
   assert.equal(receipt.externalJobs.length, 1); assert.equal(receipt.externalJobs[0].intentId, pendingIntent[0].intentId); assert.equal(receipt.externalJobs[0].status, 'submission-uncertain');
   assert.equal(fs.existsSync(path.join(dir, 'stitch-job.json')), false); assert.equal(externalSubmissionIntents(dir).find(item => item.operation !== 'upload').intentId, pendingIntent[0].intentId);
-  console.log(JSON.stringify({ status: 'passed', scope: 'controlled-router-origin-guards-submit-timeout-and-cancellation' }));
+  for(const scenario of ['pending','cross']){const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url)],{encoding:'utf8',env:{...process.env,TEST_STITCH_BIND_AND_OBSERVE:'1',...(scenario==='cross'?{TEST_STITCH_CROSS_ONLY:'1'}:{})},timeout:180000});assert.equal(child.status,0,child.stderr||child.stdout);}
+  }
+  console.log(JSON.stringify({ status: 'passed', scope: 'controlled router, identity binding, ready observation, submit timeout and cancellation' }));
 } finally { fs.rmSync(project, { recursive: true, force: true }); }

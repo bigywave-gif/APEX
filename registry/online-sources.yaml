@@ -30,6 +30,15 @@ discovery_layers:
   rule: discovery layers broaden recall; implementation must resolve to a concrete source, resource ID, license and dependency lock.
 
 sources:
+  design_guidance:
+    candidates:
+      - id: ui-ux-pro-max-catalog
+        role: optional-searchable-style-and-ux-metadata-not-an-implementation-dependency
+        official: https://github.com/nextlevelbuilder/ui-ux-pro-max-skill
+        revision: 8dcc92c1970fa40d204dcdcce42bda9862371501
+        license: MIT
+        resolvers: [bundled-read-only-catalog]
+        restrictions: [designer-judgment-required, verify-actual-implementation-source-and-license, no-forced-selection]
   engineering:
     candidates:
       - id: tanstack-query

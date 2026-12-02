@@ -29,7 +29,7 @@ try {
   assert.throws(() => validateRequirementReview(run, state, review, { ...requestCoverage, verdict: 'unverified' }), /coverage is unverified/);
   const revision = { checkpoint: 'gate1', impact: 'visible', reason: '用户补充键盘操作要求' };
   fs.writeFileSync(path.join(run, 'prompt-revisions.ndjson'), `${JSON.stringify(revision)}\n`);
-  assert.throws(() => validate(review), /cover every recorded user revision/);
+  assert.throws(() => validate(review), /cover every recorded revision/);
   const revisionReview = { index: 0, reason: revision.reason, verdict: 'addressed', rationale: '已核对键盘要求与对应的验收证据。', criterionRefs: ['acceptance:0'], evidenceIds: ['accessibility'] };
   const withRevision = { ...requestCoverage, revisionReviews: [revisionReview] };
   assert.equal(validateRequirementReview(run, state, review, withRevision).reviewed, 2);
@@ -37,7 +37,7 @@ try {
   assert.throws(() => validateRequirementReview(run, state, review, { ...withRevision, revisionReviews: [{ ...revisionReview, criterionRefs: ['acceptance:9'] }] }), /unknown criterion/);
   assert.throws(() => validateRequirementReview(run, state, review, { ...withRevision, revisionReviews: [{ ...revisionReview, verdict: 'unverified' }] }), /is unverified/);
   fs.appendFileSync(path.join(run, 'prompt-revisions.ndjson'), `${JSON.stringify({ ...revision, reason: '用户再次补充一个要求' })}\n`);
-  assert.throws(() => validateRequirementReview(run, state, review, withRevision), /cover every recorded user revision/);
+  assert.throws(() => validateRequirementReview(run, state, review, withRevision), /cover every recorded revision/);
   fs.appendFileSync(path.join(run, 'prompt-revisions.ndjson'), 'not-json\n');
   assert.throws(() => validateRequirementReview(run, state, review, withRevision), /revision log is invalid/);
   fs.rmSync(path.join(run, 'prompt-revisions.ndjson'));

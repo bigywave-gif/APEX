@@ -72,9 +72,9 @@ try {
 } catch (error) { results.push(check('capability-registry', false, error.message)); }
 const guardedActionScripts = {
   analyze_requirement: ['experience-evaluator.mjs', 'contract-recorder.mjs', 'role-advisory.mjs', 'agent-runtime.mjs'],
-  plan_visual: ['visual-execution-plan.mjs', 'motion-capability.mjs', 'asset-resolver.mjs', 'role-advisory.mjs', 'agent-runtime.mjs'],
+  plan_visual: ['visual-execution-plan.mjs', 'motion-capability.mjs', 'asset-resolver.mjs', 'role-advisory.mjs', 'agent-runtime.mjs', 'design-catalog-query.mjs'],
   generate_visual: ['demo-source-compiler.mjs', 'visual-sandbox-writer.mjs', 'visual-sandbox-runtime.mjs', 'browser-capture.mjs', 'runtime-visual-baseline.mjs', 'visual-reference-compiler.mjs', 'visual-sandbox-dependency.mjs', 'experience-evaluator.mjs'],
-  'collect_existing_baseline': ['project-intake.mjs', 'existing-code-reference.mjs', 'baseline-collector.mjs', 'browser-capture.mjs', 'prebaseline-import-runtime.mjs', 'prebaseline-import-build.mjs', 'role-advisory.mjs', 'agent-runtime.mjs'],
+  'collect_existing_baseline': ['project-intake.mjs', 'existing-code-reference.mjs', 'baseline-collector.mjs', 'functional-freeze-compiler.mjs', 'browser-capture.mjs', 'existing-runtime-observe.mjs', 'runtime-drift-review.mjs', 'prebaseline-import-runtime.mjs', 'prebaseline-import-build.mjs', 'prebaseline-independent-review.mjs', 'role-advisory.mjs', 'agent-runtime.mjs'],
   'sync_stitch': ['stitch-sync.mjs', 'stitch-ui-importer.mjs', 'strict-replica.mjs', 'confirmation-presentation.mjs'],
   observe_stitch: ['stitch-sync.mjs'],
   validate_stitch: ['strict-replica.mjs', 'structure-contract.mjs', 'visual-parity.mjs'],
@@ -118,7 +118,7 @@ results.push(check('router-contract', routerContract.status === 0, (routerContra
 // v4.45 workflow regressions are release checks, not optional local commands.
 // Browser/end-to-end acceptance remains separately reported and is not
 // inferred from these focused contracts.
-for (const [name, script] of [
+for (const [name, script, testEnv, testTimeout = 120000] of [
   ['default-confirmation-contract', 'default-confirmation-contract-test.mjs'],
   ['combined-plan-contract', 'combined-plan-contract-test.mjs'],
   ['implementation-seal-contract', 'implementation-seal-test.mjs'],
@@ -127,7 +127,14 @@ for (const [name, script] of [
   ['run-ledger-init-race', 'run-ledger-init-race-test.mjs'],
   ['cancelled-operation-finalizer', 'cancelled-operation-finalizer-test.mjs'],
   ['controlled-subprocess', 'controlled-subprocess-test.mjs'],
+  ['controlled-subprocess-cancel-gate', 'controlled-subprocess-cancel-gate-test.mjs'],
+  ['controlled-subprocess-start-cancel-race', 'controlled-subprocess-start-cancel-race-test.mjs'],
+  ...(process.platform === 'win32' ? [] : [['controlled-subprocess-start-gate', 'controlled-subprocess-start-gate-test.mjs']]),
+  ...(process.platform === 'win32' ? [] : [['gateway-owner-death', 'gateway-owner-death-test.mjs']]),
   ['operation-recovery', 'operation-recovery-test.mjs'],
+  ['operation-publication', 'operation-publication-test.mjs'],
+  ...(process.platform === 'win32' ? [] : [['operation-gateway-publication', 'operation-gateway-publication-test.mjs']]),
+  ...(process.platform === 'win32' ? [] : [['mixed-operation-recovery', 'mixed-operation-recovery-test.mjs']]),
   ['ledger-marker', 'ledger-marker-test.mjs'],
   ...(process.platform === 'win32' ? [] : [['cancelled-action-race', 'cancelled-action-race-test.mjs'], ['runtime-launch-crash', 'runtime-launch-crash-test.mjs']]),
   ['agent-attempt-usage-contract', 'agent-attempt-usage-test.mjs'],
@@ -139,20 +146,71 @@ for (const [name, script] of [
   ['revision-transaction-contract', 'revision-transaction-test.mjs'],
   ['revision-crash-contract', 'revision-crash-test.mjs'],
   ['agent-budget-reservation-contract', 'agent-budget-reservation-test.mjs'],
+  ['gateway-budget-concurrency', 'gateway-budget-concurrency-test.mjs'],
   ['run-token-budget-contract', 'run-token-budget-test.mjs'],
+  ['estimated-skill-budget', 'estimated-skill-budget-test.mjs'],
+  ['optional-skill-budget', 'optional-skill-budget-test.mjs'],
+  ['optional-skill-interruption', 'optional-skill-interruption-test.mjs'],
+  ['optional-skill-budget-role', 'visual-role-skill-integration-test.mjs', { APEX_TEST_OPTIONAL_SKILL_BUDGET: '1' }],
+  ['optional-skill-budget-block', 'visual-role-skill-integration-test.mjs', { APEX_TEST_OPTIONAL_SKILL_BUDGET_BLOCK: '1' }],
+  ['optional-skill-budget-estimated', 'visual-role-skill-integration-test.mjs', { APEX_TEST_ESTIMATED_SKILL_BUDGET: '1' }],
   ['run-metrics-contract', 'run-metrics-test.mjs'],
+  ['install-retry-contract', 'install-retry-contract-test.mjs'],
+  ['delivery-role-review', 'delivery-role-review-test.mjs'],
   ['adapter-coverage-status', 'adapter-coverage-status-test.mjs'],
   ['project-adapter', 'project-adapter-test.mjs'],
   ['project-scan', 'project-scan-test.mjs'],
   ['project-adapter-integration', 'project-adapter-integration-test.mjs'],
+  ['prebaseline-build-dependency-state', 'prebaseline-build-dependency-state-test.mjs'],
   ['existing-reference-resolution', 'existing-reference-resolution-test.mjs'],
+  ...(process.platform === 'win32' ? [] : [['existing-resource-access', 'existing-resource-access-test.mjs']]),
+  ['explicit-link-boundary', 'explicit-link-boundary-test.mjs'],
+  ['run-input-race', 'run-input-race-test.mjs'],
+  ['existing-runtime-comparison', 'existing-runtime-comparison-test.mjs'],
+  ['host-skill-resolution', 'host-skill-resolution-test.mjs'],
+  ['runtime-drift-review-context', 'runtime-drift-review-context-test.mjs'],
+  ['existing-runtime-watch', 'existing-runtime-watch-test.mjs'],
+  ['existing-runtime-resource-observation', 'existing-runtime-resource-observation-test.mjs'],
+  ['publication-bundle', 'publication-bundle-test.mjs'],
+  ['baseline-approval-lock', 'baseline-approval-lock-test.mjs'],
   ['existing-role-context', 'existing-role-context-test.mjs'],
   ['prebaseline-import-routing', 'prebaseline-import-routing-test.mjs'],
+  ['prebaseline-resource-probe', 'prebaseline-resource-probe-test.mjs'],
+  ['prebaseline-source-matching', 'prebaseline-source-matching-test.mjs'],
+  ['prebaseline-independent-review-inputs', 'prebaseline-independent-review-inputs-test.mjs'],
+  ['reviewed-import-exceptions', 'reviewed-import-exceptions-test.mjs'],
+  ['design-catalog', 'design-catalog-test.mjs'],
+  ['design-catalog-role', 'visual-role-skill-integration-test.mjs', { APEX_TEST_DESIGN_CATALOG: '1' }],
+  ['design-catalog-budget', 'visual-role-skill-integration-test.mjs', { APEX_TEST_DESIGN_CATALOG_BUDGET: '1' }],
+  ['design-catalog-instructions-only', 'visual-role-skill-integration-test.mjs', { APEX_TEST_DESIGN_CATALOG_INSTRUCTIONS_ONLY: '1' }],
+  ['design-catalog-restore', 'visual-role-skill-integration-test.mjs', { APEX_TEST_DESIGN_CATALOG_RESTORE: '1' }],
+  ['ledger-projection-transient', 'ledger-projection-transient-test.mjs'],
+  ['reviewed-import-final-build', 'reviewed-import-final-build-test.mjs'],
+  ...(process.platform === 'darwin' ? [
+    ['prebaseline-independent-batches', 'prebaseline-batch-runtime-test.mjs', { APEX_TEST_INDEPENDENT_BATCHES: '1' }, 300000],
+    ['reviewed-import-existing-gate3', 'existing-baseline-browser-test.mjs', { APEX_TEST_EXISTING_REVIEWED_IMPORT: '1', APEX_TEST_EXISTING_GATE3: '1' }, 900000],
+    ['prebaseline-independent-stale-queue', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_INDEPENDENT_STALE_QUEUED: '1' }],
+    ['prebaseline-independent-stale-running', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_INDEPENDENT_STALE_RUNNING: '1' }],
+    ['prebaseline-independent-failure-retry', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_INDEPENDENT_FAILURE: '1' }],
+    ['prebaseline-independent-disagree', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_INDEPENDENT_DISAGREE: '1' }],
+    ['prebaseline-independent-crash-reconcile', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_INDEPENDENT_CRASH_AFTER_COMMIT: '1' }],
+    ['prebaseline-document-source-browser', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_DOCUMENT_MATCH: '1' }],
+    ['prebaseline-independent-review-handoff', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_PREBASELINE_BUILD_AFTER_SUCCESS: '1' }],
+    ['prebaseline-build-stale-success', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_PREBASELINE_BUILD_AFTER_SUCCESS: '1', APEX_TEST_PREBASELINE_BUILD_SUCCESS_FLAP: '1' }],
+    ['prebaseline-identical-source-browser', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_IDENTICAL_SOURCES: '1' }],
+    ['prebaseline-build-dependency-recovery', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_PREBASELINE_BUILD_DEPENDENCY_RECOVERY: '1', APEX_TEST_PREBASELINE_BUILD_DEPENDENCY_FLAP: '1' }],
+    ['prebaseline-build-dependency-race', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BUILD: '1', APEX_TEST_PREBASELINE_BUILD_DEPENDENCY_CHANGE: '1' }],
+    ['prebaseline-same-service-recovery', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BROKEN: '1', APEX_TEST_PREBASELINE_SAME_PROCESS_RECOVERY: '1' }],
+    ['prebaseline-head-only-no-loop', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_OWNERSHIP: '1', APEX_TEST_PREBASELINE_BROKEN: '1', APEX_TEST_PREBASELINE_HEAD_ONLY: '1', APEX_TEST_PREBASELINE_SAME_PROCESS_RECOVERY: '1', APEX_TEST_PREBASELINE_RESOURCE_FLAP: '1' }]
+  ] : []),
+  ...(process.platform === 'win32' ? [] : [['prebaseline-role-policy-race', 'prebaseline-import-routing-test.mjs', { APEX_TEST_PREBASELINE_BROWSER: '1', APEX_TEST_PREBASELINE_POLICY_RACE: '1', APEX_TEST_PREBASELINE_CANCEL: '2' }]]),
   ['local-listener-observation', 'local-listener-observation-test.mjs'],
   ['prebaseline-review-batches', 'prebaseline-review-batches-test.mjs'],
   ['prebaseline-batch-runtime', 'prebaseline-batch-runtime-test.mjs'],
   ['design-contract-evidence', 'design-contract-evidence-test.mjs'],
   ['visual-skill-decision', 'visual-skill-decision-test.mjs'],
+  ['motion-skill-selection', 'visual-role-skill-integration-test.mjs', { APEX_TEST_MOTION_SKILL: '1' }],
+  ['motion-optional-skill-selection', 'visual-role-skill-integration-test.mjs', { APEX_TEST_MOTION_SKILL: '1', APEX_TEST_MOTION_OPTIONAL: '1' }],
   ['visual-revision-binding', 'visual-revision-binding-test.mjs'],
   ['demo-design-handoff', 'demo-design-handoff-test.mjs'],
   ['role-summary-binding', 'role-summary-binding-test.mjs'],
@@ -160,6 +218,7 @@ for (const [name, script] of [
   ['product-to-visual-handoff', 'product-to-visual-handoff-test.mjs'],
   ['implementation-registration-contract', 'implementation-registration-contract-test.mjs'],
   ['responsive-evidence', 'responsive-evidence-test.mjs'],
+  ['state-observation-diagnostic', 'state-observation-diagnostic-test.mjs'],
   ['verification-policy', 'verification-policy-test.mjs'],
   ['controlled-output-ledger', 'controlled-output-ledger-test.mjs'],
   ['api-sample-schema', 'api-sample-schema-test.mjs'],
@@ -175,16 +234,26 @@ for (const [name, script] of [
   ['formal-task-coverage-contract', 'formal-task-coverage-test.mjs'],
   ['requirement-review-contract', 'requirement-review-test.mjs'],
   ['runtime-baseline-contract', 'runtime-baseline-contract-test.mjs'],
+  ['stitch-capabilities-contract', 'stitch-capabilities-test.mjs'],
+  ['stitch-poll-policy', 'stitch-poll-policy-test.mjs'],
+  ['stitch-resource-binding-contract', 'stitch-resource-binding-test.mjs'],
+  ['stitch-job-binding-contract', 'stitch-job-binding-test.mjs'],
+  ['visual-reference-chart-contract', 'visual-reference-chart-contract-test.mjs'],
   ['stitch-screen-binding-contract', 'stitch-screen-binding-test.mjs'],
   ['external-submission-intent', 'external-submission-intent-test.mjs'],
   ['external-submission-concurrency', 'external-submission-concurrency-test.mjs'],
   ['project-external-registry', 'project-external-registry-test.mjs'],
+  ['project-external-observation-crash', 'project-external-observation-crash-test.mjs'],
   ['stitch-upload-contract', 'stitch-upload-contract-test.mjs'],
   ['stitch-adaptation', 'stitch-adaptation-test.mjs'],
-  ['stitch-submission-contract', 'stitch-submission-contract-test.mjs']
+  ['stitch-submission-contract', 'stitch-submission-contract-test.mjs'],
+  ['stitch-ready-publication-crash', 'stitch-ready-publication-crash-test.mjs'],
+  ...['after-prepare', 'after-observation', 'after-output-registration', 'after-receipt', 'recovery-interrupted'].map(phase => [`stitch-publication-crash-${phase}`, 'stitch-ready-publication-crash-test.mjs', { APEX_TEST_CRASH_PHASE: phase }])
 ]) {
-  const result = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', script)], { encoding: 'utf8', timeout: 120000 });
-  results.push(check(name, result.status === 0, (result.stderr || result.stdout || result.error?.message || 'no output').trim()));
+  const result = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', script)], { encoding: 'utf8', timeout: testTimeout, ...(testEnv ? { env: { ...process.env, ...testEnv } } : {}) });
+  const output = (result.stderr || result.stdout || 'no output').trim();
+  const detail = result.status === 0 ? output : [result.error?.message, result.signal ? `signal=${result.signal}` : null, result.status === null ? 'exit status unavailable' : `exit=${result.status}`, output].filter(Boolean).join(' | ');
+  results.push(check(name, result.status === 0, detail));
 }
 const lifecycleHookContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'codex-lifecycle-hook-contract-test.mjs')], { encoding: 'utf8' });
 results.push(check('codex-lifecycle-hook-contract', lifecycleHookContract.status === 0, (lifecycleHookContract.stderr || lifecycleHookContract.stdout || 'ok').trim()));
@@ -194,12 +263,16 @@ const roleQualityAudit = spawnSync(process.execPath, [path.join(apexRoot, 'scrip
 results.push(check('role-quality-evaluation', roleQualityAudit.status === 0, (roleQualityAudit.stderr || roleQualityAudit.stdout || 'ok').trim()));
 const runLedgerContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'run-ledger-contract-test.mjs')], { encoding: 'utf8' });
 results.push(check('run-ledger-contract', runLedgerContract.status === 0, (runLedgerContract.stderr || runLedgerContract.stdout || 'ok').trim()));
+const rebaselineClaimRace = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'rebaseline-claim-race-test.mjs')], { encoding: 'utf8', timeout: 30000 });
+results.push(check('rebaseline-claim-race', rebaselineClaimRace.status === 0, (rebaselineClaimRace.stderr || rebaselineClaimRace.stdout || rebaselineClaimRace.error?.message || 'no output').trim()));
 const agentRuntimeContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'agent-runtime-contract-test.mjs')], { encoding: 'utf8' });
 results.push(check('agent-runtime-contract', agentRuntimeContract.status === 0, (agentRuntimeContract.stderr || agentRuntimeContract.stdout || 'ok').trim()));
 const visualSkillContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'required-visual-skill-contract-test.mjs')], { encoding: 'utf8' });
 results.push(check('required-visual-skill-contract', visualSkillContract.status === 0, (visualSkillContract.stderr || visualSkillContract.stdout || 'ok').trim()));
 const visualRoleSkillIntegration = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'visual-role-skill-integration-test.mjs')], { encoding: 'utf8' });
 results.push(check('visual-role-skill-integration', visualRoleSkillIntegration.status === 0, (visualRoleSkillIntegration.stderr || visualRoleSkillIntegration.stdout || 'ok').trim()));
+const visualRoleLockedAlias = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'visual-role-locked-alias-test.mjs')], { encoding: 'utf8', timeout: 600000 });
+results.push(check('visual-role-locked-alias', visualRoleLockedAlias.status === 0, (visualRoleLockedAlias.stderr || visualRoleLockedAlias.stdout || 'ok').trim()));
 const preflightContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'preflight-contract-test.mjs')], { encoding: 'utf8' });
 results.push(check('preflight-contract', preflightContract.status === 0, (preflightContract.stderr || preflightContract.stdout || 'ok').trim()));
 const sandboxWriterContract = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'visual-sandbox-writer-contract-test.mjs')], { encoding: 'utf8' });

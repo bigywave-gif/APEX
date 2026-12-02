@@ -1,3 +1,28 @@
+const sourceResourceType = source => /\.html?$/i.test(source) ? 'document' : 'script';
+const sourceIdentity = source => JSON.stringify([source.sha256, sourceResourceType(source.source)]);
+
+/** Identical source bytes and resource kinds cannot identify a project file. */
+export function matchPrebaselineSources(sources, routes) {
+  const counts = new Map(), loaded = new Map();
+  for (const source of sources) { const key = sourceIdentity(source); counts.set(key, (counts.get(key) || 0) + 1); }
+  for (const route of routes) for (const response of route.responses) {
+    if (!counts.has(JSON.stringify([response.sha256, response.resourceType]))) continue;
+    const entries = loaded.get(response.sha256) || [];
+    entries.push({ route: route.route, path: response.path, resourceType: response.resourceType });
+    loaded.set(response.sha256, entries);
+  }
+  return sources.map(source => ({ ...source, loadedAt: counts.get(sourceIdentity(source)) === 1 ? (loaded.get(source.sha256) || []).filter(item => item.resourceType === sourceResourceType(source.source)) : [], ...(counts.get(sourceIdentity(source)) > 1 ? { matchStatus: 'ambiguous-identical-source' } : {}) }));
+}
+
+// Also re-evaluate older observations created before ambiguous hashes were marked.
+export function prebaselineSourceCoverage(sources) {
+  const counts = new Map();
+  for (const source of sources) if (typeof source.sha256 === 'string' && source.sha256 && typeof source.source === 'string') { const key = sourceIdentity(source); counts.set(key, (counts.get(key) || 0) + 1); }
+  const ambiguousSources = sources.filter(source => counts.get(sourceIdentity(source)) > 1).length;
+  const unobservedSources = sources.filter(source => !source.sha256 || typeof source.source !== 'string' || counts.get(sourceIdentity(source)) !== 1 || !Array.isArray(source.loadedAt) || !source.loadedAt.some(item => item.resourceType === sourceResourceType(source.source))).length;
+  return { ambiguousSources, unobservedSources };
+}
+
 /** Navigation observations; these do not authorize an import exception. */
 export async function observePrebaselineRuntime(page, input) {
   const { origin, routes } = input, originUrl = new URL(origin), results = [];

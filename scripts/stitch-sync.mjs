@@ -6,11 +6,16 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
-import { appendLedgerEvent, commitRunState, readRunState, readRunStateForUpdate, recordExternalSubmissionObservation } from './run-ledger.mjs';
+import { appendLedgerEvent, commitRunState, externalSubmissionIntents, readRunState, readRunStateForUpdate, recordExternalSubmissionObservation } from './run-ledger.mjs';
 import { availableStitchSkills, loadStitchSkill } from './required-visual-skill.mjs';
 import { stitchAdaptationForFreeze } from './stitch-adaptation.mjs';
 import { validateMultiStitch } from './stitch-screen-progress.mjs';
 import { autoBindStitchScreens } from './stitch-screen-binding.mjs';
+import { stitchImageCapabilities } from './stitch-capabilities.mjs';
+import { assertStitchFreezeBinding, assertStitchJobBinding, resolveStitchJobPath } from './stitch-job-binding.mjs';
+import { hasNamedStitchFile, stitchFileResources } from './stitch-resource-binding.mjs';
+import { nextStitchObservation, stitchObservationWait } from './stitch-poll-policy.mjs';
+import { publishStitchJob } from './stitch-job-publication.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const endpoint = process.env.STITCH_HOST || 'https://stitch.googleapis.com/mcp';
@@ -110,13 +115,6 @@ function isStrictDownload(item) {
   const value = `${item.field} ${item.url}`.toLowerCase();
   return /\.html?(?:$|[?#])/.test(value) || /(?:screenshot|preview|render)/.test(value) && /\.(?:png|jpe?g|webp)(?:$|[?#])/.test(value);
 }
-function stitchFileResources(metadata) {
-  const screen = metadata?.screen || metadata;
-  const html = screen?.htmlCode || screen?.html_code;
-  const image = screen?.screenshot;
-  const valid = item => typeof item?.name === 'string' && /^projects\/[^/]+\/files\/[^/]+$/.test(item.name);
-  return valid(html) && valid(image) ? { html: html.name, screenshot: image.name } : null;
-}
 async function downloadNamedScreen(resources) {
   const htmlResult = await tool('download_file', { name: resources.html });
   const imageResult = await tool('download_file', { name: resources.screenshot });
@@ -127,10 +125,10 @@ async function downloadNamedScreen(resources) {
   if (!extension) die('Stitch screenshot file resource has an unsupported image format');
   return { html: Buffer.from(htmlResult.html, 'utf8'), screenshot: bytes, extension };
 }
-async function materializeDownloads(metadata, artifactDir) {
+async function materializeDownloads(metadata, artifactDir, projectId, screenId) {
   // Strict parity consumes only the HTML export and rendered screenshot. Do not
   // serially download arbitrary image assets, fonts, or archives returned by MCP.
-  const resources = stitchFileResources(metadata);
+  let resources; try { resources = stitchFileResources(metadata, projectId, screenId); } catch (error) { die(error.message); }
   const values = [];
   fs.mkdirSync(artifactDir, { recursive: true });
   if (resources) {
@@ -141,6 +139,7 @@ async function materializeDownloads(metadata, artifactDir) {
     }
     return { urls: [], values, combined: hash(values) };
   }
+  if (hasNamedStitchFile(metadata)) die('Stitch named Screen resources are incomplete; do not substitute unrelated download links');
   const downloads = [...new Map(findUrls(metadata).filter(isStrictDownload).map(item => [item.url, item])).values()];
   for (let index = 0; index < downloads.length; index += 1) {
     const entry = downloads[index];
@@ -161,9 +160,10 @@ async function materializeDownloads(metadata, artifactDir) {
 function firstAsset(downloads, kind) {
   return downloads.values.find(item => item.kind === kind) || null;
 }
-function jobPath(runDir, input) { return path.resolve(input || path.join(runDir, 'stitch-job.json')); }
-function readyMetadata(metadata) {
-  if (stitchFileResources(metadata)) return true;
+function jobPath(runDir, input) { try { return resolveStitchJobPath(runDir, input); } catch (error) { die(error.message); } }
+function readyMetadata(metadata, projectId, screenId) {
+  try { if (stitchFileResources(metadata, projectId, screenId)) return true; } catch (error) { die(error.message); }
+  if (hasNamedStitchFile(metadata)) return false;
   const downloads = findUrls(metadata).filter(isStrictDownload);
   const hasHtml = downloads.some(item => /\.html?(?:$|[?#])/.test(`${item.field} ${item.url}`.toLowerCase()));
   const hasScreenshot = downloads.some(item => /(?:screenshot|preview|render)/.test(`${item.field} ${item.url}`.toLowerCase()) && /\.(?:png|jpe?g|webp)(?:$|[?#])/.test(`${item.field} ${item.url}`.toLowerCase()));
@@ -172,17 +172,23 @@ function readyMetadata(metadata) {
 async function observeScreen(runDir, file, attemptsArg) {
   const job = read(file);
   if (!job.projectId || !job.screenId) die('Stitch job needs projectId and screenId; bind the actual generated Screen before polling');
+  try { assertStitchJobBinding(job, job.projectId, job.screenId, externalSubmissionIntents(runDir)); } catch (error) { die(error.message); }
   const attempts = Math.max(1, Math.min(Number(attemptsArg || 1), 3));
+  if (!Number.isInteger(attempts)) die('Stitch observation attempts must be a valid integer');
+  let waitUntil; try { waitUntil = stitchObservationWait(job); } catch (error) { die(error.message); }
+  if (waitUntil) { console.log(JSON.stringify({ status: 'waiting', job: file, projectId: job.projectId, screenId: job.screenId, nextObservationAt: waitUntil, next: 'wait until the scheduled observation; do not resubmit' })); return; }
   const projectId = bareProject(job.projectId);
   let latest = null;
   for (let index = 0; index < attempts; index += 1) {
     latest = await tool('get_screen', { name: `projects/${projectId}/screens/${job.screenId}` });
     job.attempts = Number(job.attempts || 0) + 1; job.lastObservedAt = new Date().toISOString(); job.metadataHash = hash(latest);
-    if (readyMetadata(latest)) { job.status = 'ready'; job.readyAt = job.lastObservedAt; write(file, job); if (job.intentId) recordExternalSubmissionObservation(runDir, { intentId: job.intentId, status: 'ready', projectId: job.projectId, screenId: job.screenId, at: job.readyAt }); console.log(JSON.stringify({ status: 'ready', job: file, projectId: job.projectId, screenId: job.screenId, attempts: job.attempts })); return; }
-    job.status = 'pending'; write(file, job);
+    if (readyMetadata(latest, projectId, job.screenId)) { job.status = 'ready'; job.readyAt = job.lastObservedAt; delete job.nextObservationAt; publishStitchJob(runDir, file, job); if (job.intentId) recordExternalSubmissionObservation(runDir, { intentId: job.intentId, status: 'ready', projectId: job.projectId, screenId: job.screenId, at: job.readyAt }); console.log(JSON.stringify({ status: 'ready', job: file, projectId: job.projectId, screenId: job.screenId, attempts: job.attempts })); return; }
+    job.status = 'pending';
     if (index < attempts - 1) await new Promise(resolve => setTimeout(resolve, 1000 * (2 ** index)));
   }
-  console.log(JSON.stringify({ status: 'pending', job: file, projectId: job.projectId, screenId: job.screenId, attempts: job.attempts, next: 'resume observe_stitch; do not submit again' })); process.exitCode = 2;
+  try { job.nextObservationAt = nextStitchObservation(job.attempts); } catch (error) { die(error.message); }
+  publishStitchJob(runDir, file, job);
+  console.log(JSON.stringify({ status: 'pending', job: file, projectId: job.projectId, screenId: job.screenId, attempts: job.attempts, nextObservationAt: job.nextObservationAt, next: 'wait until the scheduled observation; do not resubmit' }));
 }
 async function snapshot(selection, runDir) {
   const projectId = bareProject(selection.projectId);
@@ -193,7 +199,7 @@ async function snapshot(selection, runDir) {
   for (const chosen of selection.approvedScreens) {
     const name = `projects/${projectId}/screens/${chosen.screenId}`;
     const metadata = await tool('get_screen', { name });
-    const downloads = await materializeDownloads(metadata, path.join(runDir, 'evidence', 'stitch', 'screens', chosen.screenId));
+    const downloads = await materializeDownloads(metadata, path.join(runDir, 'evidence', 'stitch', 'screens', chosen.screenId), projectId, chosen.screenId);
     const html = firstAsset(downloads, 'html');
     const image = firstAsset(downloads, 'screenshot');
     if (!html || !image) die('screen ' + chosen.screenId + ' must expose explicitly labeled downloadable HTML and screenshot for strict parity');
@@ -202,15 +208,6 @@ async function snapshot(selection, runDir) {
   }
   const designSystems = await tool('list_design_systems', { projectId });
   return { listed, listedHash, approvedScreens, rawScreens, designSystems, designSystemHash: hash(designSystems) };
-}
-function imageInputTools(tools) {
-  return tools.filter(item => {
-    const name = String(item.name || '');
-    const description = String(item.description || '');
-    // DESIGN.md upload and design-system creation are text/design-token operations,
-    // not image-reference input. Require an explicit image-bearing operation.
-    return /(?:upload|attach|add)[_-]?(?:reference[_-]?)?(?:image|screenshot|wireframe)|(?:reference|source)[_-]?(?:image|screenshot|wireframe)|image[_-]?(?:upload|input|reference)|wireframe[_-]?upload/i.test(`${name} ${description}`);
-  });
 }
 function updateState(runDir, reference, current, automatic = false, snapshot, machineSeal = null) {
   const stateFile = path.join(runDir, 'state.json');
@@ -234,7 +231,8 @@ if (command === 'list-projects') {
 } else if (command === 'probe-screen') {
   const name = args[0];
   if (!/^projects\/[^/]+\/screens\/[^/]+$/.test(name || '')) die('probe-screen requires a complete screen resource name');
-  const metadata = await tool('get_screen', { name }); const resources = stitchFileResources(metadata);
+  const metadata = await tool('get_screen', { name }); const parts = name.split('/'); let resources;
+  try { resources = stitchFileResources(metadata, parts[1], parts[3]); } catch (error) { die(error.message); }
   if (!resources) die('screen does not expose both named HTML and screenshot resources');
   const result = await downloadNamedScreen(resources);
   console.log(JSON.stringify({ status: 'passed', htmlBytes: result.html.length, screenshotBytes: result.screenshot.length, screenshotFormat: result.extension, htmlHash: hash(result.html), screenshotHash: hash(result.screenshot) }));
@@ -257,16 +255,16 @@ if (command === 'list-projects') {
   }
 } else if (command === 'capabilities') {
   const result = await rpc('tools/list');
-  const tools = Array.isArray(result?.tools) ? result.tools : [];
-  const imageTools = imageInputTools(tools);
-  console.log(JSON.stringify({ imageReferenceInput: imageTools.length > 0, imageTools: imageTools.map(item => item.name), fallback: imageTools.length ? 'mcp-native' : 'stitch-ui-automation' }, null, 2));
+  if (!Array.isArray(result?.tools)) die('Stitch returned an invalid tool list; image input availability is unverified');
+  console.log(JSON.stringify(stitchImageCapabilities(result.tools), null, 2));
 } else if (command === 'bind-screen') {
   const [runDirArg, jobArg, projectId, screenId] = args;
   if (!runDirArg || !jobArg || !projectId || !screenId) die('usage: bind-screen <run-dir> <stitch-job.json> <project-id> <screen-id>');
   const runDir = path.resolve(runDirArg); try { requireRouterAction(runDir, 'observe_stitch'); } catch (error) { die(error.message); }
   const file = jobPath(runDir, jobArg); const job = read(file);
   if (!['submission-uncertain', 'submitted', 'pending'].includes(job.status)) die('only an uncertain, submitted or pending Stitch job may bind a Screen');
-  job.projectId = projectId; job.screenId = screenId; job.status = 'bound'; job.boundAt = new Date().toISOString(); write(file, job);
+  try { assertStitchJobBinding(job, projectId, screenId, externalSubmissionIntents(runDir)); } catch (error) { die(error.message); }
+  job.projectId = projectId; job.screenId = screenId; job.status = 'bound'; job.boundAt = new Date().toISOString(); publishStitchJob(runDir, file, job);
   console.log(JSON.stringify({ status: 'bound', job: file, projectId, screenId }));
 } else if (command === 'await-screen') {
   const [runDirArg, jobArg, attempts] = args;
@@ -292,8 +290,7 @@ if (command === 'list-projects') {
   if (fs.existsSync(pendingJob)) {
     const job = read(pendingJob);
     if (job.status !== 'ready') die('Stitch job is not ready; bind and observe the generated Screen before freezing');
-    if (!selection.approvedScreens.some(screen => screen.screenId === job.screenId)) die('canvas selection does not include the ready Stitch job Screen');
-    try { skillAdaptation = stitchAdaptationForFreeze(runDir, state, job, selection); } catch (error) { die(error.message); }
+    try { assertStitchFreezeBinding(job, selection, externalSubmissionIntents(runDir)); skillAdaptation = stitchAdaptationForFreeze(runDir, state, job, selection); } catch (error) { die(error.message); }
   }
   const snap = await snapshot(selection, runDir);
   if (readRunStateForUpdate(runDir).expectedStateHash !== stateSnapshot.expectedStateHash) die('run state changed during Stitch freeze; preserve and re-evaluate the confirmed Demo before retrying');

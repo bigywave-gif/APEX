@@ -1,14 +1,29 @@
 #!/usr/bin/env node
 import { implementationRegistrationCurrent } from './implementation-registration.mjs';
+import { continuationProgress } from './continuation-progress.mjs';
 import { validBoundMainViewport } from './viewport-main-evidence.mjs';
 import { responsiveEvidenceFailures } from './responsive-evidence.mjs';
 import { observeLocalListener } from './local-listener-observation.mjs';
+import { prebaselineDependencyState } from './prebaseline-build-dependency-state.mjs';
+import { prebaselineSourceCoverage } from './prebaseline-runtime-probe.mjs';
+import { prebaselineIndependentReviewBatchContext, validatePrebaselineIndependentReview } from './prebaseline-independent-review-context.mjs';
+import { assertRecordedCodeReference, validateReviewedImportExceptions } from './reviewed-import-exceptions.mjs';
 import { existingRoleContext } from './existing-role-context.mjs';
 import { legacyExistingInspection, legacyExistingSnapshotInputs } from './legacy-existing-inspection.mjs';
+import { declaredRuntimeWatch, declaredRuntimeWatchCurrent, declaredRuntimeSnapshotValid } from './existing-runtime-watch.mjs';
+import { compareExistingRuntimeCaptures } from './existing-runtime-comparison.mjs';
+import { RUNTIME_REVIEW_STAGE, runtimeDriftReviewContext, validateRuntimeDriftReview } from './runtime-drift-review-context.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
+import { inventoryPublicationRecoveryInputs } from './inventory-publication-recovery.mjs';
+import { referencePublicationState } from './reference-publication-recovery.mjs';
+import { stitchJobPublicationInputs } from './stitch-job-publication.mjs';
+import { archivedMissingReferences } from './recovery-archive.mjs';
+import { inspectRunningOperations } from './operation-recovery.mjs';
+import { recoveredOptionalSkillReceipt, recoveredOptionalSkillReceipts } from './optional-skill-recovery.mjs';
 import { controlledOutput, ledgerBoundOutput, declaredVerificationCommand } from './verification-policy.mjs';
 import { qualityVerificationPending } from './quality-workflow.mjs';
 import { industryReviewFailures } from './industry-review-progress.mjs';
-import { gate1RoleSummaryCurrent, visualRoleSummaryCurrent, approvedRoleSummariesCurrent } from './role-summary-binding.mjs';
+import { gate1RoleSummaryCurrent, visualRoleSummaryCurrent, approvedRoleSummariesCurrent, roleInputReference, visualProductInputsCurrent } from './role-summary-binding.mjs';
 import { canonicalApexRoot, globalBridge } from './apex-paths.mjs';
 /**
  * Code-level admission point for Codex sessions. Existing gates and skills are
@@ -37,16 +52,17 @@ import { implementationSealCurrent } from './implementation-seal.mjs';
 import { stitchMachineSealCurrent, stitchMachineSealRequired } from './stitch-machine-seal.mjs';
 import { assertDesignContractCurrent } from './design-contract-evidence.mjs';
 import { formalReviewArtifacts, hasFormalObservation, requiredFormalTasks, validateProductTaskReview } from './formal-interaction-evidence.mjs';
+import { validateDeliveryRoleReview } from './delivery-role-review.mjs';
 import { validateRequirementReview } from './requirement-review.mjs';
 import { visualRevisionBindingCurrent } from './visual-revision-binding.mjs';
 import { newlyAvailableResources, newlyAvailableConfigs, newlyPreferredImports, assertResourceCoverage } from './existing-resource-freshness.mjs';
 import { unresolvedCauseChanged, unresolvedFailureSummary, currentImportInspection } from './existing-import-inspection.mjs';
-import { PREBASELINE_REVIEWER_ID, inspectionBoundaryState, prebaselineReviewContext, prebaselineReviewBatchPlan, validatePrebaselineImportReviews, validatePrebaselineReviewCoverage, summarizePrebaselineReviews, prebaselineObservationBinding } from './prebaseline-import-review.mjs';
+import { PREBASELINE_REVIEWER_ID, inspectionBoundaryState, prebaselineReviewContext, prebaselineReviewBatchPlan, validatePrebaselineImportReviews, validatePrebaselineReviewCoverage, summarizePrebaselineReviews, prebaselineObservationBinding, prebaselineIndependentReviewInputs } from './prebaseline-import-review.mjs';
 import { assessResourceVerification } from './existing-resource-runtime.mjs';
 import { assertWorkflowNode } from './workflow-node-registry.mjs';
 import { preserveRoleManifest } from './role-manifest-archive.mjs';
 import { loadTasteSkill, resolveTasteSkill, availableAgentSkills } from './required-visual-skill.mjs';
-import { agentRuntimeStatus, publicAgentRuntimeStatus, appendLedgerEvent, beginRevisionTransaction, commitRunState, externalSubmissionIntents, fenceRunCancellation, finalizeCommittedRevision, initializeLedger, pendingRevisionTransactions, readRunState, reconcileRun, recordArtifact, revisionInvalidationEvents, archiveArtifacts } from './run-ledger.mjs';
+import { agentRuntimeStatus, publicAgentRuntimeStatus, appendLedgerEvent, beginRevisionTransaction, commitRunState, externalSubmissionIntents, fenceRunCancellation, finalizeCommittedRevision, initializeLedger, invalidationEvents, pendingRevisionTransactions, readRunState, reconcileRun, recordArtifact, revisionInvalidationEvents, archiveArtifacts, supersedeQueuedAgentJobs } from './run-ledger.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const bridgeSource = path.join(apexRoot, 'runtime', 'host-bridges', 'codex-skill', 'SKILL.md');
@@ -93,6 +109,10 @@ function hashFile(file) { return crypto.createHash('sha256').update(fs.readFileS
 function sha256File(file) { return `sha256:${hashFile(file)}`; }
 function fileFingerprint(file) { const stat = fs.statSync(file); return { dev: String(stat.dev), ino: String(stat.ino), size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs }; }
 function sameFingerprint(expected, file) { if (!expected || !file || !fs.existsSync(file)) return false; const actual = fileFingerprint(file); return Object.entries(expected).every(([key, value]) => actual[key] === value); }
+function operationReceipt(file) {
+  try { const receipt = read(file); if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) throw new Error('invalid receipt'); return receipt; }
+  catch { return { status: 'unreadable' }; }
+}
 function operationRecords(dir) {
   const operations = path.join(dir, 'operations'); const indexFile = path.join(dir, 'operations-index.json');
   if (fs.existsSync(indexFile)) {
@@ -110,7 +130,7 @@ function operationRecords(dir) {
         // The receipt file is the durable operation record. The index omits
         // diagnostic fields in some host versions, so it may accelerate a
         // lookup but must never replace stderr, exit code, or failure type.
-        const durable = { path: file, receipt: read(file) };
+        const durable = { path: file, receipt: operationReceipt(file) };
         if (known.has(file)) indexed[known.get(file)] = durable;
         else { known.set(file, indexed.length); indexed.push(durable); }
       }
@@ -118,7 +138,17 @@ function operationRecords(dir) {
     } catch {}
   }
   if (!fs.existsSync(operations)) return [];
-  return fs.readdirSync(operations).filter(name => name.endsWith('.json')).map(name => ({ path: path.join(operations, name), receipt: read(path.join(operations, name)) }));
+  return fs.readdirSync(operations).filter(name => name.endsWith('.json')).map(name => ({ path: path.join(operations, name), receipt: operationReceipt(path.join(operations, name)) }));
+}
+function pendingOperationSummary(operations) {
+  const limit = 20;
+  return {
+    deferred: operations.deferred.slice(0, limit).map(item => ({ reference: item.reference, reason: item.reason })),
+    deferredCount: operations.deferred.length,
+    interrupted: operations.interrupted.slice(0, limit).map(item => ({ reference: item.reference })),
+    interruptedCount: operations.interrupted.length,
+    truncated: operations.deferred.length > limit || operations.interrupted.length > limit
+  };
 }
 function outputReceiptFor(dir, artifact, strict = true) { return receiptFor(dir, artifact, 'verify', strict); }
 function actionOutputReceiptFor(dir, artifact, action, strict = false) { return receiptFor(dir, artifact, action, strict); }
@@ -135,6 +165,8 @@ function receiptFor(dir, artifact, action, strict) {
 }
 function failureCategory(receipt) {
   const evidence = `${receipt.stderr || ''}\n${receipt.stdout || ''}`;
+  if (receipt.script === 'runtime-drift-review.mjs' && receipt.signal === 'SIGKILL' && !receipt.timedOut && receipt.ledgerIntegrity !== 'unverified') return 'runtime-review-interrupted';
+  if (['runtime-drift-review.mjs', 'agent-runtime.mjs'].includes(receipt.script) && /runtime (?:observation|screen evidence|source snapshot|comparison|review).* (?:stale|changed|invalid|no longer matches)/i.test(evidence)) return 'runtime-review-stale';
   if (receipt.script === 'existing-code-reference.mjs' && /^APEX_UNRESOLVED_LOCAL_IMPORTS:/m.test(evidence)) return 'unresolved-local-import';
   if (/project code changed after complete reference capture|scoped source changed after code reference capture/i.test(evidence)) return 'source-drift';
   if (/generate_visual modified formal project files outside \.apex/i.test(evidence)) {
@@ -151,6 +183,8 @@ function failureCategory(receipt) {
   if (/existing run-local Demo process is running but its URL is unavailable/i.test(evidence)) return 'runtime-recovery-unavailable';
   if (/required taste-skill changed after role selection/i.test(evidence)) return 'required-skill-drift';
   if (/required taste-skill (?:is not installed|is empty)/i.test(evidence)) return 'required-skill-unavailable';
+  if (/optional-skill-outcome-unverified/i.test(evidence)) return 'optional-skill-outcome-unverified';
+  if (/optional-skill-budget-insufficient/i.test(evidence)) return 'optional-skill-budget-insufficient';
   if (/optional agent skill is missing or changed/i.test(evidence)) return 'optional-skill-unavailable';
   if (/PROJECT_DELETION_POLICY|deletion policy|delete(?:d|\s+operation)?\s+(?:is\s+)?forbidden/i.test(evidence)) return 'policy-denied';
   if (/EACCES|EPERM|permission denied|not permitted/i.test(evidence)) return 'permission-denied';
@@ -199,6 +233,7 @@ function latestBlockingOperation(runDir, action) {
     category,
     action,
     script: receipt.script || null,
+    ...(category === 'runtime-review-interrupted' ? { runtimeReviewInterruptedAttempts: Number.isInteger(receipt.runtimeReviewCrashContext?.interruptedAttempt) ? receipt.runtimeReviewCrashContext.interruptedAttempt + 1 : 3, runtimeReviewCrashContext: receipt.runtimeReviewCrashContext || null } : {}),
     ...(category === 'unresolved-local-import' ? { unresolvedImportCauseChanged: unresolvedCauseChanged(receipt.stderr, path.resolve(runDir, '..', '..', '..')), unresolvedImportDiagnostics: unresolvedFailureSummary(receipt.stderr) } : {}),
     ...(receipt.optionalSkillContext ? { optionalSkillContext: receipt.optionalSkillContext } : {}),
     operationReceipt: path.relative(runDir, latest.path),
@@ -207,14 +242,65 @@ function latestBlockingOperation(runDir, action) {
     retryPolicy: receipt.status === 'interrupted' ? 'do-not-repeat-automatically; inspect the original operation and any external side effects before a newly authorized retry' : 'do-not-repeat-automatically; require an explicit remediation or a newly authorized retry after the observed cause changes'
   };
 }
+// A changed assertion is a concrete remediation; a new authorization alone is not.
+function correctedStateCapture(runDir, failure) {
+  try {
+    if (failure?.action !== 'verify' || failure.script !== 'browser-capture.mjs') return null;
+    const receiptFile = artifactFile(runDir, failure.operationReceipt);
+    if (!receiptFile || !fs.realpathSync(receiptFile).startsWith(`${fs.realpathSync(path.join(runDir, 'operations'))}${path.sep}`)) return null;
+    const receipt = read(receiptFile), captureRef = 'evidence/runtime-browser-capture.json', captureFile = artifactFile(runDir, captureRef);
+    if (receipt.status !== 'failed' || receipt.timedOut || receipt.signal || receipt.exitCode !== 2 || !captureFile || receipt.outputFileHashes?.[captureRef] !== sha256File(captureFile)) return null;
+    const capture = read(captureFile), failed = (capture.evidence || []).filter(item => item.status !== 'captured');
+    const repairable = new Set(['selector-not-unique', 'element-not-visible', 'element-offscreen', 'element-transparent', 'text-mismatch']);
+    if (capture.kind !== 'runtime' || capture.status !== 'failed' || !failed.length || failed.some(item => !repairable.has(item.stateObservationStatus) || !item.stateAssertion || !item.id) || (capture.formalInteractions && capture.formalInteractions.status !== 'passed')) return null;
+    const origin = new URL(failed[0].url);
+    if (origin.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname) || origin.username || origin.password || failed.some(item => new URL(item.url).origin !== origin.origin)) return null;
+    const candidates = Object.entries(receipt.inputFileHashes || {}).flatMap(([reference, previousHash]) => {
+      const file = artifactFile(runDir, reference);
+      if (!file || sha256File(file) === previousHash) return [];
+      try {
+        const spec = read(file);
+        if (!Array.isArray(spec.screens) || !failed.every(item => {
+          const screens = spec.screens.filter(screen => screen.id === item.id);
+          return screens.length === 1 && screens[0].stateAssertion && JSON.stringify(screens[0].stateAssertion) !== JSON.stringify(item.stateAssertion);
+        })) return [];
+        return [{ spec: reference, baseUrl: `${origin.origin}/` }];
+      } catch { return []; }
+    });
+    return candidates.length === 1 ? candidates[0] : null;
+  } catch { return null; }
+}
+function unrecoveredBaselineProcessCrash(runDir) {
+  if (!runDir) return false;
+  const records = operationRecords(runDir).map(item => item.receipt).filter(Boolean);
+  const crashes = records.filter(item => item.action === 'collect_existing_baseline' && ['project-intake.mjs', 'existing-code-reference.mjs', 'runtime-drift-review.mjs'].includes(item.script) && item.status === 'failed' && item.signal === 'SIGKILL' && !item.timedOut && item.ledgerIntegrity !== 'unverified');
+  return crashes.some(failure => {
+    const at = String(failure.finishedAt || failure.startedAt || '');
+    return !records.some(item => {
+      if (item.status !== 'succeeded' || String(item.finishedAt || '') <= at) return false;
+      if (item.action === failure.action && typeof failure.fingerprint === 'string' && item.fingerprint === failure.fingerprint) return true;
+      if (item.action !== 'recover' || item.script !== 'apex-recover.mjs') return false;
+      try { return JSON.parse(item.stdout).reconciliation?.status === 'consistent'; } catch { return false; }
+    });
+  });
+}
+function runtimeReviewEnvironmentChanged(runDir, context) {
+  try {
+    if (!context || !Array.isArray(context.dependencies) || !context.runtimeWatch) return false;
+    const dependencies = ['runtime-drift-review.mjs', 'runtime-drift-review-context.mjs', 'run-ledger.mjs', 'verification-policy.mjs'].map(name => sha256File(path.join(apexRoot, 'scripts', name)));
+    const state = stateOf(runDir), reference = read(artifactFile(runDir, state.artifacts.codeReference));
+    return JSON.stringify(dependencies) !== JSON.stringify(context.dependencies) || JSON.stringify(declaredRuntimeWatch(reference.projectRoot, reference)) !== JSON.stringify(context.runtimeWatch);
+  } catch { return false; }
+}
 function repeatedRemediableFailures(runDir, action, category) {
   return operationRecords(runDir).filter(item => item.receipt?.action === action && item.receipt?.status === 'failed' && failureCategory(item.receipt) === category).length;
 }
 function continuationStall(runDir, action, stepId) {
   try {
     const record = read(path.join(runDir, 'hook-continuation-stall.json'));
-    if (record.action !== action || record.currentStep !== stepId || Number(record.attempts) < 3) return null;
-    return { kind: 'continuation-stalled', category: 'executor-no-progress', action, script: null, operationReceipt: 'hook-continuation-stall.json', exitCode: null, observedError: `The host ended ${Number(record.attempts)} times without producing a receipt for ${stepId}.`, retryPolicy: 'inspect the current authorization/executor and resume only after the observed no-progress cause is corrected' };
+    if (record.action !== action || record.currentStep !== stepId || Number(record.attempts) < 3 || !record.progressHash) return null;
+    try { if (record.progressHash !== continuationProgress(runDir, action)) return null; } catch { /* Keep the existing block when progress cannot be checked. */ }
+    return { kind: 'continuation-stalled', category: 'executor-no-progress', action, script: null, operationReceipt: 'hook-continuation-stall.json', exitCode: null, observedError: `The host ended ${Number(record.attempts)} times with no new state, job transition or verified output for ${stepId}.`, retryPolicy: 'inspect the current authorization/executor and resume only after the observed no-progress cause is corrected' };
   } catch { return null; }
 }
 function approvalRecoveryBlock(state) {
@@ -592,13 +678,13 @@ function reconcileGateDependencyState(dir, state) {
   appendEvent(dir, { type: 'gate-dependency-state-reconciled', reason: 'upstream-gate2-is-not-open', revoked });
   return state;
 }
-function invalidateVisualIntermediates(dir, reason, transactionId = null) {
+function invalidateVisualIntermediates(dir, reason, transactionId = null, additional = []) {
   // These are generated, reviewable outputs.  Clearing their state references
   // alone is insufficient: an old runtime-demo.json or visual-sandbox can be
   // mistaken for the current Demo by a host that discovers files by name.
   // Preserve the evidence trail under invalidated/, but leave no runnable
   // generated visual at the active run root after a material reset.
-  const candidates = ['visual-execution-plan.json', 'visual-plan-presentation.md', 'visual-plan-presentation-manifest.json', 'visual-sandbox', 'visual-sandbox-files.json', 'runtime-demo.json', 'runtime-source-lock.json', 'runtime-visual-baseline.json', 'design-candidates.json', 'visual-reference.json', 'visual-screen-references.json', 'visual-screen-references', 'gate1-visual-output.json', 'stitch-job.json', 'stitch-freeze.json', 'stitch-raw.json', 'stitch-parity-evidence.json', 'visual-bundle.json', 'implementation-map.json', 'evidence/stitch-ui-import.json'];
+  const candidates = [...new Set(['visual-execution-plan.json', 'visual-plan-presentation.md', 'visual-plan-presentation-manifest.json', 'visual-sandbox', 'visual-sandbox-files.json', 'runtime-demo.json', 'runtime-source-lock.json', 'runtime-visual-baseline.json', 'design-candidates.json', 'visual-reference.json', 'visual-screen-references.json', 'visual-screen-references', 'gate1-visual-output.json', 'stitch-job.json', 'stitch-freeze.json', 'stitch-raw.json', 'stitch-parity-evidence.json', 'visual-bundle.json', 'implementation-map.json', 'evidence/stitch-ui-import.json', ...additional])];
   const stamp = `${Date.now()}-${crypto.randomUUID()}-${String(reason).replace(/[^A-Za-z0-9._-]/g, '_')}`;
   const archive = path.join(dir, 'invalidated', stamp); const moved = [];
   const planned = candidates.filter(relative => fs.existsSync(path.join(dir, relative)));
@@ -1378,9 +1464,8 @@ function prebaselineRuntimeObservation(runDir, binding) {
         if (!file || sha256File(file) !== digest || !ledgerBoundOutput(runDir, receipt, reference, digest, true)) continue;
         const observation = read(file);
         if (observation.schemaVersion === '1.0' && observation.type === 'prebaseline-runtime-observation' && observation.status === 'observed' && JSON.stringify(observation.binding) === JSON.stringify(binding) && Array.isArray(observation.routes) && Array.isArray(observation.sources)) {
-          let needsReobservation = false;
-          const problematic = observation.serviceOwnership === 'changed-during-observation' || observation.routes.some(item => item.status !== 'observed' || item.failedResources?.length || item.pageErrors || item.consoleErrors || item.blockedRequests?.length) || observation.sources.some(item => !Array.isArray(item.loadedAt) || !item.loadedAt.length);
-          if (problematic) try {
+          let needsReobservation = false, serviceCurrent = 'unverified', reobservationReason = null, resourceRetryLimitReached = false;
+          try {
             const url = new URL(observation.origin), previous = observation.serviceProcesses?.before || observation.serviceProcess;
             if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash && previous) {
               const current = observeLocalListener(Number(url.port), path.resolve(runDir, '..', '..', '..'));
@@ -1388,9 +1473,35 @@ function prebaselineRuntimeObservation(runDir, binding) {
               // observation straddled a restart, its after-listener can itself
               // be used for one fresh observation; an unchanged failure cannot.
               needsReobservation = Boolean(current && JSON.stringify(current) !== JSON.stringify(previous));
+              if (needsReobservation) reobservationReason = 'listener-changed';
+              if (current && !needsReobservation && observation.serviceOwnership === 'project-cwd-observed') serviceCurrent = 'verified';
             }
           } catch { /* An unavailable listener never authorizes a retry. */ }
-          return { needsReobservation, status: 'observed-not-authorized', reference, sha256: digest, serviceOwnership: observation.serviceOwnership || 'unverified', routeCount: observation.routes.length, incompleteRoutes: observation.routes.filter(item => item.status !== 'observed').length, sourceCount: observation.sources.length, unobservedSources: observation.sources.filter(item => !Array.isArray(item.loadedAt) || !item.loadedAt.length).length, failedResources: observation.routes.reduce((sum, item) => sum + (item.failedResources?.length || 0), 0), pageErrors: observation.routes.reduce((sum, item) => sum + (item.pageErrors || 0), 0), consoleErrors: observation.routes.reduce((sum, item) => sum + (item.consoleErrors || 0), 0), blockedRequests: observation.routes.reduce((sum, item) => sum + (item.blockedRequests?.length || 0), 0), permitsBaseline: false };
+          if (serviceCurrent === 'verified' && Array.isArray(observation.resourceProbes) && observation.resourceProbes.length > 0 && observation.resourceProbes.length <= 3) {
+            try {
+              const failed = new Set(observation.routes.flatMap(route => route.failedResources || []).filter(item => Number.isInteger(item.status) && item.status >= 400).map(item => item.path));
+              const previous = observation.resourceProbes, paths = previous.map(item => item.path);
+              const originalListener = observation.serviceProcesses?.before || observation.serviceProcess;
+              let sameServiceObservations = 0;
+              for (const record of records) {
+                if (record.receipt?.status !== 'succeeded' || record.receipt?.script !== 'prebaseline-import-runtime.mjs' || record.receipt?.action !== 'collect_existing_baseline') continue;
+                for (const [ref, expected] of Object.entries(record.receipt.outputFileHashes || {})) {
+                  if (!/^evidence\/prebaseline-runtime\/[a-f0-9-]{36}\.json$/.test(ref)) continue;
+                  const candidate = artifactFile(runDir, ref); if (!candidate || sha256File(candidate) !== expected || !ledgerBoundOutput(runDir, record.receipt, ref, expected, true)) continue;
+                  const value = read(candidate);
+                  if (JSON.stringify(value.binding) === JSON.stringify(binding) && value.origin === observation.origin && JSON.stringify(value.serviceProcesses?.before || value.serviceProcess) === JSON.stringify(originalListener) && Array.isArray(value.resourceProbes) && value.resourceProbes.length) sameServiceObservations++;
+                }
+              }
+              resourceRetryLimitReached = sameServiceObservations >= 3;
+              if (!resourceRetryLimitReached && new Set(paths).size === paths.length && previous.every(item => failed.has(item.path) && Number.isInteger(item.status))) {
+                const probe = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'prebaseline-resource-probe.mjs')], { input: JSON.stringify({ origin: observation.origin, paths }), encoding: 'utf8', timeout: 1800, maxBuffer: 16384 });
+                const current = probe.status === 0 ? JSON.parse(probe.stdout) : null, url = new URL(observation.origin), listener = observeLocalListener(Number(url.port), path.resolve(runDir, '..', '..', '..'));
+                if (Array.isArray(current) && current.length === previous.length && listener && JSON.stringify(listener) === JSON.stringify(observation.serviceProcesses?.before || observation.serviceProcess) && current.every((item, i) => item.path === previous[i].path && Number.isInteger(item.status)) && current.some((item, i) => item.status !== previous[i].status)) { needsReobservation = true; reobservationReason = 'failed-resource-status-changed'; }
+              }
+            } catch { /* Probe failures remain unknown and never authorize a retry. */ }
+          }
+          const coverage = prebaselineSourceCoverage(observation.sources);
+          return { needsReobservation, ...(reobservationReason ? { reobservationReason } : {}), ...(resourceRetryLimitReached ? { resourceRetryLimitReached: true } : {}), status: 'observed-not-authorized', reference, sha256: digest, serviceOwnership: observation.serviceOwnership || 'unverified', serviceCurrent, routeCount: observation.routes.length, incompleteRoutes: observation.routes.filter(item => item.status !== 'observed').length, sourceCount: observation.sources.length, ...coverage, failedResources: observation.routes.reduce((sum, item) => sum + (item.failedResources?.length || 0), 0), pageErrors: observation.routes.reduce((sum, item) => sum + (item.pageErrors || 0), 0), consoleErrors: observation.routes.reduce((sum, item) => sum + (item.consoleErrors || 0), 0), blockedRequests: observation.routes.reduce((sum, item) => sum + (item.blockedRequests?.length || 0), 0), permitsBaseline: false };
         }
       }
     }
@@ -1408,17 +1519,62 @@ function prebaselineDeclaredBuild(runDir, state) {
 }
 function prebaselineBuildObservation(runDir, binding, runtime, build) {
   try {
-    for (const { receipt } of operationRecords(runDir)) {
+    const matching = [];
+    const records = operationRecords(runDir).sort((a, b) => String(b.receipt?.finishedAt || '').localeCompare(String(a.receipt?.finishedAt || '')));
+    for (const { receipt } of records) {
       if (receipt.status !== 'succeeded' || receipt.action !== 'collect_existing_baseline' || receipt.script !== 'prebaseline-import-build.mjs') continue;
       for (const [reference, digest] of Object.entries(receipt.outputFileHashes || {})) {
         if (!/^evidence\/prebaseline-build\/[a-f0-9-]{36}\.json$/.test(reference.split(path.sep).join('/'))) continue;
         const file = artifactFile(runDir, reference); if (!file || sha256File(file) !== digest || !ledgerBoundOutput(runDir, receipt, reference, digest, true)) continue;
         const result = read(file);
-        if (result.schemaVersion === '1.0' && result.type === 'prebaseline-build-observation' && result.status === 'observed' && JSON.stringify(result.binding) === JSON.stringify(binding) && result.runtime?.reference === runtime.reference && result.runtime.sha256 === runtime.sha256 && JSON.stringify(result.build) === JSON.stringify(build)) return { status: 'observed-not-authorized', reference, sha256: digest, buildStatus: result.buildStatus, exitCode: result.exitCode, permitsBaseline: false };
+        if (result.schemaVersion === '1.0' && result.type === 'prebaseline-build-observation' && result.status === 'observed' && JSON.stringify(result.binding) === JSON.stringify(binding) && result.runtime?.reference === runtime.reference && result.runtime.sha256 === runtime.sha256 && JSON.stringify(result.build) === JSON.stringify(build)) {
+          matching.push({ result, reference, digest });
+        }
       }
     }
+    const current = matching[0];
+    if (!current) return null;
+    const { result, reference, digest } = current;
+    let diagnostics;
+    if (result.diagnostics) {
+      const item = result.diagnostics, expected = reference.replace(/\.json$/, '.diagnostics.json'), file = item.reference === expected ? artifactFile(runDir, expected) : null;
+      diagnostics = file && sha256File(file) === item.sha256 && controlledOutput(runDir, expected, ['prebaseline-import-build.mjs'], [], ['collect_existing_baseline']) ? { status: 'verified', reference: expected, sha256: item.sha256, complete: item.complete === true } : { status: 'unverified' };
+    }
+    const dependencyCurrent = prebaselineDependencyState(path.resolve(runDir, '..', '..', '..'));
+    const comparable = Boolean(result.dependencyState && dependencyCurrent);
+    const dependencyChanged = comparable && JSON.stringify(result.dependencyState) !== JSON.stringify(dependencyCurrent);
+    const retryLimitReached = matching.length >= 3;
+    const retryableChange = dependencyChanged && ['passed', 'failed-or-incomplete'].includes(result.buildStatus);
+    return { status: dependencyChanged ? 'stale-dependency-state' : 'observed-not-authorized', dependencyStatus: comparable ? (dependencyChanged ? 'changed' : 'unchanged-root-only') : 'unverified', reference, sha256: digest, buildStatus: result.buildStatus, exitCode: result.exitCode, ...(diagnostics ? { diagnostics } : {}), ...(retryableChange && !retryLimitReached ? { needsReobservation: true, reobservationReason: 'dependency-root-changed' } : {}), ...(retryableChange && retryLimitReached ? { retryLimitReached: true } : {}), permitsBaseline: false };
   } catch { /* Uncontrolled or stale build results cannot authorize an exception. */ }
   return null;
+}
+function prebaselineIndependentReviewState(runDir, inputs) {
+  try {
+    const records = operationRecords(runDir);
+    if (records.some(item => item.receipt?.script === 'prebaseline-independent-review.mjs' && item.receipt.status === 'running' && item.receipt.authorizationRef !== process.env.APEX_ROUTER_AUTHORIZATION_REF)) return { status: 'wait' };
+    const jobs = agentRuntimeStatus(runDir).jobs, token = inputs.sha256.slice(7, 27), project = path.resolve(runDir, '..', '..', '..');
+    const staleQueued = jobs.filter(job => job.stage === 'prebaseline-independent' && job.status === 'queued' && job.payload?.reviewContext?.inputsSha256 !== inputs.sha256);
+    if (staleQueued.length) return { status: 'repair', count: staleQueued.length };
+    let supportedSites = 0, unresolvedSites = 0;
+    for (let index = 1; index <= inputs.evidence.roleCount; index++) {
+      const selectionRef = `advisories/prebaseline-independent/${token}/${index}.json`, selectionFile = artifactFile(runDir, selectionRef);
+      if (!selectionFile) return { status: 'select', index };
+      const context = prebaselineIndependentReviewBatchContext(runDir, project, inputs, index), selection = read(selectionFile), job = jobs.find(item => item.jobId === selection.jobId);
+      if (!job || selection.stage !== 'prebaseline-independent' || selection.inputsSha256 !== inputs.sha256 || selection.batchIndex !== index || selection.contextHash !== sha256Text(JSON.stringify(context)) || selection.registrySha256 !== sha256File(path.join(apexRoot, 'registry', 'agency-role-registry.json')) || job.payload?.registrySha256 !== selection.registrySha256 || selection.agentId !== job.agentId || job.stage !== selection.stage || job.payload?.reviewPolicy !== 'independent-judgment-no-baseline-exception' || JSON.stringify(selection.inputBindings) !== JSON.stringify(context.inputBindings) || JSON.stringify(job.payload?.reviewContext) !== JSON.stringify(context)) return { status: job?.status === 'running' ? 'wait' : 'invalid', index };
+      if (!controlledOutput(runDir, selectionRef, ['prebaseline-independent-review.mjs'], [], ['collect_existing_baseline'])) return { status: job.status === 'queued' ? 'select' : job.status === 'running' ? 'wait' : 'invalid', index, jobId: job.jobId };
+      if (job.status === 'running') return { status: 'record', index, jobId: job.jobId, running: true };
+      if (job.status === 'queued') return { status: !Number.isFinite(Date.parse(job.availableAt)) ? 'invalid' : Date.parse(job.availableAt) > Date.now() ? 'wait' : 'record', index, jobId: job.jobId };
+      if (job.status !== 'succeeded') return { status: 'invalid', index, jobId: job.jobId, reason: String(job.error || `independent review job is ${job.status}`).slice(0, 1200) };
+      const ref = `advisories/prebaseline-independent/${selection.agentId}.json`, file = artifactFile(runDir, ref);
+      if (!file || job.result?.advisory !== ref || job.result.sha256 !== sha256File(file)) return { status: 'invalid', index, jobId: job.jobId };
+      const advisory = read(file), verdict = validatePrebaselineIndependentReview(runDir, project, inputs, index, advisory.review, context);
+      if (advisory.roleId !== selection.agentId || advisory.stage !== selection.stage || advisory.status !== verdict.status || advisory.inputsSha256 !== verdict.inputsSha256 || advisory.supportedSites !== verdict.supportedSites || advisory.unresolvedSites !== verdict.unresolvedSites || advisory.permitsBaseline !== false || JSON.stringify(advisory.inputBindings) !== JSON.stringify(context.inputBindings)) return { status: 'invalid', index, jobId: job.jobId };
+      if (!controlledOutput(runDir, ref, ['prebaseline-independent-review.mjs'], [], ['collect_existing_baseline'])) return { status: 'record', index, jobId: job.jobId, reconcile: true, review: ref };
+      supportedSites += verdict.supportedSites; unresolvedSites += verdict.unresolvedSites;
+    }
+    return { status: 'done', batches: inputs.evidence.roleCount, supportedSites, unresolvedSites, permitsBaseline: false };
+  } catch (error) { return { status: 'invalid', reason: String(error.message || error).slice(0, 1200) }; }
 }
 function pendingPrebaselineFailure(runDir, state, rootFailure) {
   const records = operationRecords(runDir).filter(item => item.receipt?.action === 'collect_existing_baseline' && ['succeeded', 'failed', 'interrupted'].includes(item.receipt.status)).sort((a, b) => String(b.receipt.finishedAt || b.receipt.startedAt || '').localeCompare(String(a.receipt.finishedAt || a.receipt.startedAt || '')));
@@ -1429,8 +1585,13 @@ function pendingPrebaselineFailure(runDir, state, rootFailure) {
     if (receipt.status === 'succeeded') { laterRecords.push(receipt); continue; }
     const context = receipt.prebaselineContext;
     const legacyAmbiguous = !context && ['role-advisory.mjs', 'agent-runtime.mjs'].includes(receipt.script);
-    if (!legacyAmbiguous && (context?.stage !== 'prebaseline' || !['inspect-imports', 'select', 'record', 'repair', 'rebudget', 'claim', 'skill', 'renew'].includes(context.command))) continue;
-    if (receipt.status !== 'interrupted' && laterRecords.some(record => record.script === 'role-advisory.mjs' && record.prebaselineContext?.command === 'record')) {
+    if (!legacyAmbiguous && (context?.stage !== 'prebaseline' || !['inspect-imports', 'capture', 'select', 'record', 'repair', 'rebudget', 'claim', 'skill', 'renew'].includes(context.command))) continue;
+    if (context?.command === 'capture' && receipt.status !== 'interrupted' && laterRecords.some(record => record.script === 'existing-code-reference.mjs' && record.outputFileHashes?.['code-reference.json'] && ledgerBoundOutput(runDir, record, 'code-reference.json', record.outputFileHashes['code-reference.json']))) continue;
+    if (context?.independent && receipt.status !== 'interrupted' && typeof context.independentRoleId === 'string' && /^[a-z0-9-]+$/.test(context.independentRoleId)) {
+      const ref = `advisories/prebaseline-independent/${context.independentRoleId}.json`, file = artifactFile(runDir, ref), job = agentRuntimeStatus(runDir).jobs.find(item => item.agentId === context.independentRoleId && item.stage === 'prebaseline-independent');
+      if (file && job?.status === 'succeeded' && job.result?.advisory === ref && job.result.sha256 === sha256File(file) && laterRecords.some(record => record.script === 'prebaseline-independent-review.mjs' && record.prebaselineContext?.command === 'record' && record.outputFileHashes?.[ref] === job.result.sha256 && ledgerBoundOutput(runDir, record, ref, job.result.sha256))) continue;
+    }
+    if (!context?.independent && receipt.status !== 'interrupted' && laterRecords.some(record => record.script === 'role-advisory.mjs' && record.prebaselineContext?.command === 'record')) {
       const role = prebaselineImportRoleState(runDir, state);
       const outputs = role.advisoryOutputs || [{ advisoryRef: role.advisoryRef, advisoryHash: role.advisoryHash }];
       if (role.status === 'done' && laterRecords.some(record => outputs.some(({ advisoryRef, advisoryHash }) => record.outputFileHashes?.[advisoryRef] === advisoryHash && ledgerBoundOutput(runDir, record, advisoryRef, advisoryHash)))) continue;
@@ -1441,7 +1602,7 @@ function pendingPrebaselineFailure(runDir, state, rootFailure) {
     const selectionHash = selection ? sha256File(selection) : 'absent';
     let changed = current.inspection !== context.inspection || current.status !== context.inspectionStatus || (current.reason || null) !== context.inspectionReason || selectionHash !== context.selectionSha256 || (context.command === 'inspect-imports' && JSON.stringify(inspectionBoundaryState(runDir)) !== JSON.stringify(context.inspectionBoundary));
     for (const [reference, hash] of Object.entries(receipt.inputFileHashes || {})) { const file = artifactFile(runDir, reference); if (!file || sha256File(file) !== hash) changed = true; }
-    return { kind: receipt.status === 'interrupted' ? 'operation-interrupted' : 'operation-failed', category: 'prebaseline-review-failed', action: 'collect_existing_baseline', script: receipt.script, operationReceipt: path.relative(runDir, item.path), exitCode: receipt.exitCode ?? null, observedError: `${receipt.stderr || receipt.stdout || 'prebaseline operation failed'}`.trim().slice(0, 1200), retryPolicy: 'reconcile the recorded attempt; retry only after the observed inputs change', changed, interrupted: receipt.status === 'interrupted', command: context.command };
+    return { kind: receipt.status === 'interrupted' ? 'operation-interrupted' : 'operation-failed', category: 'prebaseline-review-failed', action: 'collect_existing_baseline', script: receipt.script, operationReceipt: path.relative(runDir, item.path), exitCode: receipt.exitCode ?? null, signal: receipt.signal || null, ledgerIntegrity: receipt.ledgerIntegrity || null, observedError: `${receipt.stderr || receipt.stdout || 'prebaseline operation failed'}`.trim().slice(0, 1200), retryPolicy: 'reconcile the recorded attempt; retry only after the observed inputs change', changed, interrupted: receipt.status === 'interrupted', command: context.command, ...(context.command === 'capture' ? { reviewInputsSha256: context.reviewInputsSha256 } : {}) };
   }
   return null;
 }
@@ -1470,7 +1631,7 @@ function legacyConfirmedSnapshot(runDir, state) {
     if (state.track !== 'existing' || !usesCombinedPlan(state) || !state.locks?.visualPlanApproved || state.gates?.gate2?.status === 'passed') return null;
     const project = fs.realpathSync(path.resolve(runDir, '..', '..', '..')), root = fs.realpathSync(runDir);
     const file = artifactFile(runDir, state.artifacts?.codeReference), reference = read(file);
-    if (reference.importInspection === 'literal-relative-script-v5') return null;
+    if (reference.importInspection === 'literal-relative-script-v9') return null;
     if (!intactVisualPlanDecision(project, { runDir, runId: state.runId }, state)) return { ready: false, reason: 'original visual approval is missing or changed' };
     if (reference.complete !== true || fs.realpathSync(reference.projectRoot) !== project || !Array.isArray(reference.files) || !reference.files.length || !Array.isArray(reference.scope?.routes) || !reference.scope.routes.length || !Array.isArray(reference.scope?.entrypoints) || !reference.scope.entrypoints.length) return { ready: false, reason: 'original approved source reference is invalid' };
     for (const item of reference.files) {
@@ -1489,11 +1650,8 @@ function existingCodeReferenceFreshness(runDir, state) {
     const reference = read(referenceFile), skeleton = read(skeletonFile);
     const projectRoot = path.resolve(reference.projectRoot || path.join(runDir, '..', '..', '..'));
     if (reference.complete !== true || !reference.sourceTreeHash || !Array.isArray(reference.files) || !reference.files.length) return { ready: false, reason: 'code reference is not a complete source snapshot' };
-    if (state.roleChain?.confirmationModel === 'two-confirmations' && reference.importInspection !== 'literal-relative-script-v5') {
-      const project = path.dirname(path.dirname(path.dirname(runDir)));
-      const approval = intactVisualPlanDecision(project, { runDir, runId: state.runId }, state);
-      if (!approval || !legacyExistingInspection(runDir, state).ready) return { ready: false, reason: 'code reference predates literal local import inspection; recapture or supplement before proceeding' };
-    }
+    assertRecordedCodeReference(runDir, state.artifacts.codeReference);
+    validateReviewedImportExceptions(runDir, projectRoot, reference, new Set(), { implementationAllowed: state.gates?.gate2?.status === 'passed' && state.locks?.implementationAllowed === true });
     const newResources = newlyAvailableResources(reference, projectRoot);
     if (newResources.length) return { ready: false, reason: `scoped source changed after code reference capture: previously unavailable resource ${newResources[0]}` };
     const newConfigs = newlyAvailableConfigs(reference, projectRoot);
@@ -1503,8 +1661,16 @@ function existingCodeReferenceFreshness(runDir, state) {
     if (skeleton.sourceTreeHash !== reference.sourceTreeHash || !skeleton.skeletonHash || !Array.isArray(skeleton.nodes) || !skeleton.nodes.length) return { ready: false, reason: 'page skeleton does not bind the complete code reference' };
     for (const item of reference.files) {
       const source = path.resolve(projectRoot, item.path || ''); const copy = path.resolve(runDir, item.copyPath || '');
-      if (!source.startsWith(`${projectRoot}${path.sep}`) || !copy.startsWith(`${path.resolve(runDir)}${path.sep}`) || !fs.existsSync(source) || !fs.existsSync(copy)) return { ready: false, reason: `scoped source or immutable snapshot is missing: ${item.path || '<unknown>'}` };
+      if (!source.startsWith(`${projectRoot}${path.sep}`) || !copy.startsWith(`${path.resolve(runDir)}${path.sep}`) || !fs.existsSync(copy)) return { ready: false, reason: `scoped source or immutable snapshot is missing: ${item.path || '<unknown>'}` };
+      if (!fs.existsSync(source)) return { ready: false, reason: `scoped source changed after code reference capture: missing ${item.path || '<unknown>'}` };
       if (sha256File(source) !== item.sha256 || sha256File(copy) !== item.sha256) return { ready: false, reason: `scoped source changed after code reference capture: ${item.path}` };
+    }
+    if (state.roleChain?.confirmationModel === 'two-confirmations' && reference.importInspection !== 'literal-relative-script-v9') {
+      const project = path.dirname(path.dirname(path.dirname(runDir)));
+      const approval = intactVisualPlanDecision(project, { runDir, runId: state.runId }, state);
+      const supplement = approval && legacyExistingInspection(runDir, state);
+      if (supplement?.reasonCode === 'dependency-outside-approved-snapshot') return { ready: false, reason: `scoped source changed after code reference capture: ${supplement.reason}` };
+      if (!supplement?.ready) return { ready: false, reason: 'code reference predates literal local import inspection; recapture or supplement before proceeding' };
     }
     return { ready: true, reason: null, reference, skeleton, referenceFile, skeletonFile };
   } catch (error) { return { ready: false, reason: `code reference or page skeleton is unreadable: ${error.message}` }; }
@@ -1523,8 +1689,66 @@ function existingBrowserCaptureFreshness(runDir, state, referenceStatus = existi
       && snapshot.pageSkeleton === state.artifacts?.pageSkeleton
       && snapshot.pageSkeletonSha256 === sha256File(referenceStatus.skeletonFile)
       && snapshot.pageSkeletonHash === referenceStatus.skeleton.skeletonHash;
-    return bound ? { ready: true, reason: null, displayFile } : { ready: false, reason: 'Existing browser evidence is not bound to the current code reference and page skeleton' };
+    if (!bound) return { ready: false, reason: 'Existing browser evidence is not bound to the current code reference and page skeleton' };
+    if (snapshot.runtimeSourceSnapshotProtocol === '1.0' && (!Array.isArray(display.evidence) || !display.evidence.length || display.evidence.length > 1000 || display.evidence.some(item => { const screenshot = artifactFile(runDir, item.screenshot), dom = artifactFile(runDir, item.domHtml); return item.status !== 'captured' || !screenshot || !dom || sha256File(screenshot) !== item.screenshotSha256 || sha256File(dom) !== item.domSha256; }))) return { ready: false, reason: 'original Existing screenshot or DOM evidence is missing or changed', originalDisplayInvalid: true };
+    if (snapshot.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, snapshot.runtimeWatch, snapshot.runtimeSourceSnapshot)) return { ready: false, reason: 'declared runtime source snapshot is missing or changed', runtimeSnapshotInvalid: true };
+    const runtimeWatch = declaredRuntimeWatchCurrent(referenceStatus.reference.projectRoot, referenceStatus.reference, snapshot.runtimeWatch);
+    if (!runtimeWatch.ready) return { ready: false, reason: runtimeWatch.reason, runtimeWatchChanged: true };
+    return { ready: true, reason: null, displayFile, runtimeWatchStatus: runtimeWatch.status };
   } catch (error) { return { ready: false, reason: `Existing browser evidence is unreadable: ${error.message}` }; }
+}
+function currentExistingRuntimeObservation(runDir, state) {
+  try {
+    const baselineFile = artifactFile(runDir, state.artifacts?.existingBaseline), baseline = read(baselineFile);
+    const originalFile = artifactFile(runDir, baseline.displayEvidence?.path), reference = read(artifactFile(runDir, state.artifacts?.codeReference));
+    if (!originalFile || sha256File(originalFile) !== baseline.displayEvidence.hash) return null;
+    for (const { receipt } of operationRecords(runDir).reverse()) {
+      if (receipt.action !== 'collect_existing_baseline' || receipt.script !== 'existing-runtime-observe.mjs' || receipt.status !== 'succeeded') continue;
+      for (const [ref, digest] of Object.entries(receipt.outputFileHashes || {})) {
+        if (!/^evidence\/existing-runtime-observation\/[a-f0-9-]{36}\/binding\.json$/.test(ref.split(path.sep).join('/'))) continue;
+        const file = artifactFile(runDir, ref); if (!file || sha256File(file) !== digest || !ledgerBoundOutput(runDir, receipt, ref, digest, true)) continue;
+        const binding = read(file), captureFile = artifactFile(runDir, binding.currentCapture?.path);
+        if (binding.type !== 'existing-runtime-observation' || binding.status !== 'observed' || binding.runId !== state.runId || binding.baseline?.path !== state.artifacts.existingBaseline || binding.baseline.sha256 !== sha256File(baselineFile) || binding.originalCapture?.path !== baseline.displayEvidence.path || binding.originalCapture.sha256 !== sha256File(originalFile) || !captureFile || binding.currentCapture.sha256 !== sha256File(captureFile) || receipt.outputFileHashes?.[binding.currentCapture.path] !== binding.currentCapture.sha256 || !ledgerBoundOutput(runDir, receipt, binding.currentCapture.path, binding.currentCapture.sha256, true)) continue;
+        const capture = read(captureFile);
+        if (capture.kind !== 'existing-runtime-observation' || capture.status !== 'passed' || JSON.stringify(binding.runtimeWatch) !== JSON.stringify(capture.sourceSnapshot?.runtimeWatch) || !declaredRuntimeWatchCurrent(reference.projectRoot, reference, binding.runtimeWatch).ready || !declaredRuntimeSnapshotValid(runDir, binding.runtimeWatch, capture.sourceSnapshot?.runtimeSourceSnapshot) || !Array.isArray(capture.evidence) || !capture.evidence.length) continue;
+        if (capture.evidence.some(item => { const screenshot = artifactFile(runDir, item.screenshot), dom = artifactFile(runDir, item.domHtml); return item.status !== 'captured' || !screenshot || !dom || sha256File(screenshot) !== item.screenshotSha256 || sha256File(dom) !== item.domSha256; })) continue;
+        let comparison;
+        if (binding.comparison) {
+          const file = artifactFile(runDir, binding.comparison.path);
+          if (!file || sha256File(file) !== binding.comparison.sha256 || receipt.outputFileHashes?.[binding.comparison.path] !== binding.comparison.sha256 || !ledgerBoundOutput(runDir, receipt, binding.comparison.path, binding.comparison.sha256, true)) continue;
+          const value = read(file);
+          if (JSON.stringify(value) !== JSON.stringify(compareExistingRuntimeCaptures(read(originalFile), capture))) continue;
+          comparison = { path: binding.comparison.path, sha256: binding.comparison.sha256, totals: value.totals, status: value.status };
+        }
+        return { binding: ref, capture: binding.currentCapture.path, ...(comparison ? { comparison } : {}) };
+      }
+    }
+  } catch { /* Incomplete observations cannot authorize a continuation. */ }
+  return null;
+}
+function runtimeDriftReviewState(runDir, observation) {
+  try {
+    const records = operationRecords(runDir);
+    if (records.some(item => item.receipt?.script === 'runtime-drift-review.mjs' && item.receipt.status === 'running' && item.receipt.authorizationRef !== process.env.APEX_ROUTER_AUTHORIZATION_REF)) return { status: 'wait' };
+    const context = runtimeDriftReviewContext(runDir, observation.binding), token = path.basename(path.dirname(observation.binding));
+    const selectionRef = `advisories/${RUNTIME_REVIEW_STAGE}/${token}/selection.json`, selectionFile = artifactFile(runDir, selectionRef);
+    const jobs = agentRuntimeStatus(runDir).jobs, other = jobs.find(job => job.stage === RUNTIME_REVIEW_STAGE && job.status === 'running' && job.payload?.reviewContext?.binding !== observation.binding);
+    if (other) return { status: 'wait', jobId: other.jobId };
+    if (!selectionFile) return { status: 'select' };
+    const selection = read(selectionFile), job = jobs.find(item => item.jobId === selection.jobId);
+    if (!job || job.agentId !== selection.agentId || job.stage !== RUNTIME_REVIEW_STAGE || selection.binding !== observation.binding || selection.registrySha256 !== sha256File(path.join(apexRoot, 'registry', 'agency-role-registry.json')) || job.payload?.registrySha256 !== selection.registrySha256 || selection.inputHash !== sha256Text(JSON.stringify(context)) || JSON.stringify(selection.inputBindings) !== JSON.stringify(context.inputBindings) || JSON.stringify(job.payload?.reviewContext) !== JSON.stringify(context) || job.payload?.reviewPolicy !== 'judgment-only-no-continuation') return { status: job?.status === 'running' ? 'wait' : 'invalid' };
+    if (!controlledOutput(runDir, selectionRef, ['runtime-drift-review.mjs'], [], ['collect_existing_baseline'])) return { status: job.status === 'queued' ? 'select' : 'invalid' };
+    if (job.status === 'running') return { status: Number.isFinite(Date.parse(job.leaseExpiresAt)) && Date.parse(job.leaseExpiresAt) > Date.now() ? 'running' : 'wait', jobId: job.jobId };
+    if (job.status === 'queued') return { status: !Number.isFinite(Date.parse(job.availableAt)) ? 'invalid' : Date.parse(job.availableAt) > Date.now() ? 'wait' : 'record', jobId: job.jobId };
+    if (job.status !== 'succeeded') return { status: 'invalid', jobId: job.jobId };
+    const reviewRef = `advisories/${RUNTIME_REVIEW_STAGE}/${selection.agentId}.json`, reviewFile = artifactFile(runDir, reviewRef);
+    if (!reviewFile || job.result?.advisory !== reviewRef || job.result.sha256 !== sha256File(reviewFile)) return { status: 'invalid', jobId: job.jobId };
+    const advisory = read(reviewFile);
+    if (advisory.roleId !== selection.agentId || advisory.stage !== RUNTIME_REVIEW_STAGE || advisory.status !== 'professional-judgment-unverified' || advisory.permitsContinuation !== false || JSON.stringify(advisory.inputBindings) !== JSON.stringify(context.inputBindings)) return { status: 'invalid', jobId: job.jobId };
+    validateRuntimeDriftReview(context, advisory.review);
+    if (!controlledOutput(runDir, reviewRef, ['runtime-drift-review.mjs'], [], ['collect_existing_baseline'])) return { status: 'record', jobId: job.jobId, reconcile: true, review: reviewRef };
+    return { status: 'done', jobId: job.jobId, review: reviewRef, decision: advisory.review.decision };
+  } catch { return { status: 'invalid' }; }
 }
 function functionalFreezeStatus(runDir, state) {
   // Compact Router contract fixtures intentionally omit full baseline schemas.
@@ -1870,6 +2094,11 @@ function roleStageReady(state, runDir, stage) {
     const selectionFile = path.join(runDir, 'advisories', stage, 'selection.json');
     if (!fs.existsSync(selectionFile)) return false;
     const selection = read(selectionFile);
+    if (usesCombinedPlan(state)) {
+      const required = { gate1: 'product-manager', visual: 'ui-designer', implementation: 'frontend-engineer' }[stage];
+      if (required && (!selection.selectedRoles?.includes(required) || !entry.advisories.some(item => item.roleId === required))) return false;
+      if (stage === 'visual' && !visualProductInputsCurrent(state, runDir, selection.inputBindings, { acceptApprovedLegacy: true })) return false;
+    }
     if (usesCombinedPlan(state) && state.track === 'existing' && ['gate1', 'visual'].includes(stage)) {
       const confirmed = stage === 'gate1' ? state.gates?.gate1?.status === 'passed' : Boolean(state.locks?.visualPlanApproved);
       if (selection.existingContext || !confirmed) {
@@ -1881,10 +2110,14 @@ function roleStageReady(state, runDir, stage) {
     if (usesCombinedPlan(state) && stage === 'verify' && fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) && !selection.inputBindings?.some(binding => binding.artifact === 'requirementRevisions' && binding.path === 'prompt-revisions.ndjson')) return false;
     if (usesCombinedPlan(state) && stage === 'verify') {
       const productEntry = entry.advisories.find(item => item.roleId === 'product-manager');
-      if (!selection.selectedRoles.includes('product-manager') || !productEntry) return false;
+      if (!['product-manager', 'ui-designer', 'frontend-engineer'].every(role => selection.selectedRoles.includes(role) && entry.advisories.some(item => item.roleId === role)) || !productEntry) return false;
       const advisory = read(artifactFile(runDir, productEntry.path));
       validateProductTaskReview(runDir, state, advisory.productReview);
       validateRequirementReview(runDir, state, advisory.requirementReview, advisory.requestCoverage);
+      for (const roleId of ['ui-designer', 'frontend-engineer']) {
+        const item = entry.advisories.find(record => record.roleId === roleId);
+        validateDeliveryRoleReview(roleId, read(artifactFile(runDir, item.path)).deliveryReview, selection.inputBindings);
+      }
     }
     if (selection.schemaVersion !== '1.1' || JSON.stringify(selection.selectedRoles) !== JSON.stringify(entry.selectedRoles) || !selection.agentJobs || Object.keys(selection.agentJobs).length !== entry.selectedRoles.length) return false;
     const bindingsCurrent = (selection.inputBindings || []).every(binding => {
@@ -1892,11 +2125,11 @@ function roleStageReady(state, runDir, stage) {
       // becoming a state.artifacts entry; it is the append-only prompt log.
       const file = ['visualRevision', 'requirementRevisions'].includes(binding.artifact)
         ? path.resolve(runDir, binding.path)
-        : artifactFile(runDir, state.artifacts?.[binding.artifact]);
+        : artifactFile(runDir, roleInputReference(state, binding.artifact));
       return file && file.startsWith(`${path.resolve(runDir)}${path.sep}`)
         && fs.existsSync(file)
         && fs.realpathSync(file).startsWith(`${fs.realpathSync(runDir)}${path.sep}`)
-        && (['visualRevision', 'requirementRevisions'].includes(binding.artifact) || state.artifacts?.[binding.artifact] === binding.path)
+        && (['visualRevision', 'requirementRevisions'].includes(binding.artifact) || roleInputReference(state, binding.artifact) === binding.path)
         && (binding.artifact === 'visualRevision'
           ? visualRevisionBindingCurrent(file, binding.sha256)
           : sha256File(file) === binding.sha256);
@@ -1932,6 +2165,10 @@ function roleStageState(state, runDir, stage) {
     try {
       const selection = read(selectionFile);
       if (!Array.isArray(selection.selectedRoles) || !selection.selectedRoles.length) return 'select';
+      if (usesCombinedPlan(state) && stage === 'gate1' && !selection.selectedRoles.includes('product-manager')) return repairState();
+      if (usesCombinedPlan(state) && stage === 'visual' && !selection.selectedRoles.includes('ui-designer')) return repairState();
+      if (usesCombinedPlan(state) && stage === 'visual' && !visualProductInputsCurrent(state, runDir, selection.inputBindings, { acceptApprovedLegacy: true })) return repairState();
+      if (usesCombinedPlan(state) && stage === 'implementation' && !selection.selectedRoles.includes('frontend-engineer')) return repairState();
       if (usesCombinedPlan(state) && state.track === 'existing' && ['gate1', 'visual'].includes(stage)) {
         const confirmed = stage === 'gate1' ? state.gates?.gate1?.status === 'passed' : Boolean(state.locks?.visualPlanApproved);
         if (selection.existingContext || !confirmed) {
@@ -1954,7 +2191,7 @@ function roleStageState(state, runDir, stage) {
       if (usesCombinedPlan(state) && stage === 'verify' && formalReviewArtifacts.some(artifact => state.artifacts?.[artifact] && !selection.inputBindings?.some(binding => binding.artifact === artifact && binding.path === state.artifacts[artifact]))) return repairState();
       if (usesCombinedPlan(state) && stage === 'verify' && fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) && !selection.inputBindings?.some(binding => binding.artifact === 'requirementRevisions' && binding.path === 'prompt-revisions.ndjson')) return repairState();
       if (usesCombinedPlan(state) && stage === 'verify' && selection.inputBindings?.some(binding => binding.artifact === 'requirementRevisions' && (!fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) || binding.sha256 !== sha256File(path.join(runDir, 'prompt-revisions.ndjson'))))) return repairState();
-      if (usesCombinedPlan(state) && stage === 'verify' && !selection.selectedRoles.includes('product-manager')) return repairState();
+      if (usesCombinedPlan(state) && stage === 'verify' && !['product-manager', 'ui-designer', 'frontend-engineer'].every(role => selection.selectedRoles.includes(role))) return repairState();
       // Legacy selections used a fixed split that could be smaller than the
       // deterministic context they froze. Route that state to a guarded
       // migration before allowing a record attempt that must fail.
@@ -2160,6 +2397,11 @@ function automaticWorkStep(state, runDir, action) {
     return { ...step('recapture-legacy-demo', '补采旧版 Demo 的浏览器证据', ['evidence/legacy-demo-recapture/*/binding.json'], '从原方案绑定的 Demo 源码启动隔离服务，重新采集原页面、视口与交互；保留已有确认和截图，并以受控操作回执绑定新增证据。若 Demo 尚未获用户确认，补采后仍须展示并等待明确确认。'), legacyApprovalRef: demoApproval || visualApproval, legacyApprovalKind: demoApproval ? 'demo' : 'visual-plan' };
   }
   if (action === 'recover') {
+    const operations = inspectRunningOperations(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+    const unknown = operations.deferred.find(item => !['gateway-live', 'subprocess-group-live'].includes(item.reason));
+    if (unknown || (operations.interrupted.length && operations.deferred.length)) {
+      return { ...step('operation-recovery-wait', '核查已有受控操作', [], unknown ? '已有操作状态不可核验；保留回执并调查其进程及外部副作用，不得派发新操作或推断已退出。' : '已有操作中断，其他操作仍在运行；等待其退出后再恢复，不得派发新操作。'), pendingOperations: pendingOperationSummary(operations), ...(unknown ? { legacyBlock: { kind: 'operation-recovery-unverified', category: 'operation-owner-unverified', action: 'recover', script: 'apex-recover.mjs', operationReceipt: unknown.reference, observedError: unknown.reason, retryPolicy: 'verify the operation owner and any external side effects before recovery' } } : {}) };
+    }
     const provenance = formalRuntimeSourceProvenanceStatus(state, runDir);
     const retainedDecision = state.gates?.gate2?.status === 'passed' && !postGateImplementationCurrent(state, runDir) && intactRecordedDemoDecision(path.dirname(path.dirname(path.dirname(runDir))), { runDir, runId: state.runId }, state);
     const cause = retainedDecision ? `已确认 Demo 的原始回执 ${retainedDecision} 及其绑定工件仍完整，但新版后置证据尚未通过；须保留原确认并核对缺失证据，不得自动撤销或重新要求用户确认。` : provenance.needsRecovery ? `当前原因：${provenance.reason}。须核对已确认来源锁及其账本记录，不得将其他项目的来源作为当前项目证据。` : '';
@@ -2171,12 +2413,32 @@ function automaticWorkStep(state, runDir, action) {
     if (inventory.scanCoverage && inventory.scanCoverage.complete !== true) return step('expand-project-inventory', '扩大项目扫描范围', ['project-inventory.json'], '扫描结果存在截断。以新的 collect_existing_baseline 授权调用 project-intake.mjs expand <run-dir> <project-root>；脚本按截断情况扩大限制并重扫，达到上限时记录失败回执且保持未验证。不得增加用户确认或重复执行未改变的失败输入。');
     const reference = existingCodeReferenceFreshness(runDir, state);
     if (!reference.ready) {
+      // An approved snapshot cannot be overwritten. A verified change to the
+      // live project needs a new baseline and new confirmation, not a capture
+      // command that the approval guard is required to reject.
+      if (state.locks?.visualPlanApproved && usesCombinedPlan(state) && state.gates?.gate2?.status !== 'passed' && reference.reason?.startsWith('scoped source changed after code reference capture:')) {
+        const approval = intactVisualPlanDecision(path.dirname(path.dirname(path.dirname(runDir))), { runDir, runId: state.runId }, state);
+        if (approval) {
+          try {
+            runtimeRebaselineTargets(runDir, state, true);
+            const oldReference = read(artifactFile(runDir, state.artifacts.codeReference));
+            if (!Array.isArray(oldReference.files) || !oldReference.files.length || oldReference.files.some(item => { const copy = artifactFile(runDir, item.copyPath); return !copy || sha256File(copy) !== item.sha256; })) throw new Error('approved immutable source snapshot is missing or changed');
+            const capture = read(artifactFile(runDir, 'evidence/existing-browser-capture.json'));
+            if (!Array.isArray(capture.evidence) || !capture.evidence.length || capture.evidence.some(screen => [[screen.screenshot, screen.screenshotSha256], [screen.domHtml, screen.domSha256]].some(([ref, digest]) => { const file = artifactFile(runDir, ref); return !file || sha256File(file) !== digest; }))) throw new Error('approved browser evidence is missing or changed');
+            if (agentRuntimeStatus(runDir).jobs.some(job => job.status === 'running')) return step('runtime-drift-review-wait', '等待现有角色作业', [], '保留原确认与基线，等待运行中的角色完成或受控恢复后再重建。');
+            const operations = inspectRunningOperations(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+            if (operations.deferred.length || operations.interrupted.length) return { ...step('prebaseline-operation-wait', '等待已有受控操作', [], '保留原确认和基线，等待已有操作结束；进程已退出时先受控恢复，状态不可核验时保留现场。不得并发重建或重复启动。'), pendingOperations: pendingOperationSummary(operations) };
+            return { ...step('rebaseline-existing-source', '保留历史确认并重建已变化的代码基线', ['invalidated/*', 'prompt-revisions.ndjson'], '原始代码或依赖配置已变化；保留确认及不可变证据，重新采集实际项目，交由基线、产品和设计角色核对，再请求确认新的视觉方案。'), sourceDriftReason: reference.reason };
+          } catch { /* Missing or modified historical evidence remains blocked. */ }
+        }
+        return { ...step('existing-runtime-watch-blocked', '核对已确认的代码基线', [], '原代码基线或历史证据无法核验；保留原确认与现场，不能覆盖原工件。'), legacyBlock: { kind: 'evidence-blocked', category: 'existing-approved-source-drift-unverified', observedError: reference.reason, retryPolicy: 'reconcile immutable historical evidence before rebuilding', changed: true } };
+      }
       const legacy = legacyConfirmedSnapshot(runDir, state);
       if (legacy) {
         const inspectionRunning = operationRecords(runDir).some(item => item.receipt?.status === 'running' && item.receipt.action === 'collect_existing_baseline' && item.receipt.script === 'existing-code-reference.mjs' && item.receipt.prebaselineContext?.command === 'inspect-imports' && item.receipt.authorizationRef !== process.env.APEX_ROUTER_AUTHORIZATION_REF);
         if (inspectionRunning) return step('prebaseline-operation-wait', '等待已有旧版基线检查', [], '检查已有受控操作及进程；结果未知时不得重复启动，必要时进行受控恢复。');
         const inspected = state.artifacts?.unresolvedImportInspection ? currentImportInspection(runDir, path.resolve(runDir, '..', '..', '..'), state.artifacts.unresolvedImportInspection) : null;
-        const candidateChanged = inspected?.status === 'stale-or-unverified' && ['unresolved import source or candidate changed', 'previously absent resource candidate appeared'].includes(inspected.reason);
+        const candidateChanged = inspected?.status === 'stale-or-unverified' && ['unresolved import source or candidate changed', 'previously absent resource candidate appeared', 'inspection scanner version changed'].includes(inspected.reason);
         let needsResourceCoverage = false;
         if (inspected?.status === 'current-unverified' && inspected.unresolvedCount === 0) {
           try { needsResourceCoverage = !Array.isArray(read(artifactFile(runDir, inspected.inspection)).unresolvedResources); } catch { /* Invalid evidence stays blocked. */ }
@@ -2201,8 +2463,15 @@ function automaticWorkStep(state, runDir, action) {
         if (role.status === 'done') completedReview = role.reviewSummary;
         const inspection = currentImportInspection(runDir, path.resolve(runDir, '..', '..', '..'), state.artifacts?.unresolvedImportInspection);
         const scope = failedImportScope(runDir, failure);
+        const independentRunning = agentRuntimeStatus(runDir).jobs.find(job => job.stage === 'prebaseline-independent' && job.status === 'running');
+        const waitIndependent = () => ({ ...step('prebaseline-independent-wait', '等待已领取的独立复核', [], '证据发生变化时保留原作业，等待其完成或受控恢复，不得重复派发。'), ...(independentRunning && Number.isFinite(Date.parse(independentRunning.leaseExpiresAt)) && Date.parse(independentRunning.leaseExpiresAt) > Date.now() ? { waitRole: { jobId: independentRunning.jobId, leaseExpiresAt: independentRunning.leaseExpiresAt } } : {}) });
+        if (independentRunning && (failure.unresolvedImportCauseChanged || inspection.status !== 'current-unverified')) return waitIndependent();
         if (role.status === 'operation-wait') return step('prebaseline-operation-wait', '等待既有基线分析操作', [], '检查已有受控操作回执及进程；结果未知时不得重复启动，必要时进行受控恢复。');
-        if (role.status === 'wait' || (role.status === 'running' && (failure.unresolvedImportCauseChanged || inspection.status !== 'current-unverified'))) return step('prebaseline-role-wait', '等待运行中的基线分析角色', [], roleWait);
+        if (role.status === 'wait' || (role.status === 'running' && (failure.unresolvedImportCauseChanged || inspection.status !== 'current-unverified'))) {
+          const job = role.jobId ? agentRuntimeStatus(runDir, role.jobId).jobs[0] : null;
+          const lease = job?.status === 'running' && Number.isFinite(Date.parse(job.leaseExpiresAt)) && Date.parse(job.leaseExpiresAt) > Date.now() ? { jobId: job.jobId, leaseExpiresAt: job.leaseExpiresAt } : null;
+          return { ...step('prebaseline-role-wait', '等待运行中的基线分析角色', [], roleWait), ...(lease ? { waitRole: lease } : {}) };
+        }
         if (['record', 'backoff'].includes(role.status) && (failure.unresolvedImportCauseChanged || inspection.status !== 'current-unverified')) return step('prebaseline-role-repair', '修复过期的基线分析任务', [], '先受控处理过期的排队任务，再重新读取 Router；不得复用过期证据。');
         if (!failure.unresolvedImportCauseChanged && scope) {
           if (role.status === 'repair') return step('prebaseline-role-repair', '修复基线分析角色绑定', [], '通过 role-advisory.mjs repair 对账角色任务与当前证据，保留既有回执。');
@@ -2218,15 +2487,29 @@ function automaticWorkStep(state, runDir, action) {
               let binding; try { binding = prebaselineObservationBinding(runDir, path.resolve(runDir, '..', '..', '..'), inspection.inspection); }
               catch { return step('prebaseline-role-repair', '修复基线分析角色绑定', [], '当前角色回执或检查绑定已变化；先受控对账，再重新读取 Router。'); }
               const observation = prebaselineRuntimeObservation(runDir, binding);
-              if (!observation) return { ...step('prebaseline-runtime-observe', '观察候选依赖的实际页面加载', ['evidence/prebaseline-runtime/*.json'], '以当前项目的本机 HTTP 服务和检查范围中的全部路由运行受控浏览器观察，记录实际加载源码、失败与控制台错误；观察不等于构建通过或例外许可。'), observationBinding: binding };
-              if (observation.needsReobservation) return { ...step('prebaseline-runtime-observe', '在已变化的项目服务上重新观察', ['evidence/prebaseline-runtime/*.json'], '已核验监听进程发生变化；使用原检查范围重新观察一次，不得将重试视为依赖例外许可。'), observationBinding: binding };
+              if (!observation) return independentRunning ? waitIndependent() : { ...step('prebaseline-runtime-observe', '观察候选依赖的实际页面加载', ['evidence/prebaseline-runtime/*.json'], '以当前项目的本机 HTTP 服务和检查范围中的全部路由运行受控浏览器观察，记录实际加载源码、失败与控制台错误；观察不等于构建通过或例外许可。'), observationBinding: binding };
+              if (observation.needsReobservation) return independentRunning ? waitIndependent() : { ...step('prebaseline-runtime-observe', '在已变化的项目服务上重新观察', ['evidence/prebaseline-runtime/*.json'], observation.reobservationReason === 'failed-resource-status-changed' ? '同一已核验服务的失败资源 HEAD 状态已变化；在原范围重新观察一次，HEAD 不证明 GET 或依赖例外可用。' : '已核验监听进程发生变化；使用原检查范围重新观察一次，不得将重试视为依赖例外许可。'), observationBinding: binding };
               completedReview = { ...completedReview, runtimeObservation: observation };
-              const clean = observation.serviceOwnership !== 'changed-during-observation' && !observation.incompleteRoutes && !observation.unobservedSources && !observation.failedResources && !observation.pageErrors && !observation.consoleErrors && !observation.blockedRequests;
+              const clean = observation.serviceOwnership === 'project-cwd-observed' && observation.serviceCurrent === 'verified' && !observation.incompleteRoutes && !observation.unobservedSources && !observation.failedResources && !observation.pageErrors && !observation.consoleErrors && !observation.blockedRequests;
               const build = clean ? prebaselineDeclaredBuild(runDir, state) : null;
+              if (!build && independentRunning) return waitIndependent();
               if (build) {
                 const buildObservation = prebaselineBuildObservation(runDir, binding, observation, build);
-                if (!buildObservation) return { ...step('prebaseline-build-observe', '在隔离快照中观察项目构建', ['evidence/prebaseline-build/*.json'], '仅执行项目当前声明的 npm run build，在受限快照中记录真实结果；构建结果不能单独授权依赖例外。'), observationBinding: binding, runtimeObservation: observation, buildBinding: build };
-                completedReview = { ...completedReview, buildObservation };
+                if (!buildObservation) return independentRunning ? waitIndependent() : { ...step('prebaseline-build-observe', '在隔离快照中观察项目构建', ['evidence/prebaseline-build/*.json'], '仅执行项目当前声明的 npm run build，在受限快照中记录真实结果；构建结果不能单独授权依赖例外。'), observationBinding: binding, runtimeObservation: observation, buildBinding: build };
+                if (buildObservation.needsReobservation) return independentRunning ? waitIndependent() : { ...step('prebaseline-build-observe', '在依赖目录变化后重新观察项目构建', ['evidence/prebaseline-build/*.json'], '项目依赖目录状态在原构建后已变化；在原检查和运行观察绑定下有限重试，保留旧证据，构建结果不能单独授权依赖例外。'), observationBinding: binding, runtimeObservation: observation, buildBinding: build };
+                const independentReviewInputs = prebaselineIndependentReviewInputs(binding, observation, buildObservation, role.reviewSummary);
+                if (independentRunning && (!independentReviewInputs || independentRunning.payload?.reviewContext?.inputsSha256 !== independentReviewInputs.sha256)) return waitIndependent();
+                completedReview = { ...completedReview, buildObservation, ...(independentReviewInputs ? { independentReviewInputs } : {}) };
+                if (independentReviewInputs) {
+                  const independent = prebaselineIndependentReviewState(runDir, independentReviewInputs);
+                  if (independent.status === 'repair') return { ...step('prebaseline-independent-repair', '对账过期的独立依赖复核', [], '取消不再匹配当前证据的排队作业，保留历史与回执；运行中作业不得取消或重复派发。'), independentReviewInputs, independentBatch: 1, staleIndependentJobs: independent.count };
+                  if (independent.status === 'select') return { ...step('prebaseline-independent-select', '调度独立依赖复核角色', ['advisories/prebaseline-independent/*/*.json'], '选择当前批次的独立代码审查角色，绑定原分析、浏览器和构建证据；不得把判断当作基线放行。'), independentReviewInputs, independentBatch: independent.index };
+                  if (independent.status === 'record') return { ...step('prebaseline-independent-record', '完成独立依赖复核', ['advisories/prebaseline-independent/independent-code-reviewer-*.json'], independent.reconcile ? `使用当前 Run 内 ${independent.review} 调用 record 对账已完成的原作业，不得重新派发。` : '领取或续接当前批次原作业，逐项核对引用与证据并登记判断，不得批准基线。'), independentReviewInputs, independentBatch: independent.index, independentJob: independent };
+                  if (independent.status === 'wait') return independentRunning ? waitIndependent() : { ...step('prebaseline-independent-wait', '等待既有独立依赖复核', [], '等待原作业或受控操作，不能重复派发。'), independentReviewInputs, independentBatch: independent.index };
+                  if (independent.status === 'done' && independent.unresolvedSites === 0 && independent.supportedSites > 0) return { ...step('prebaseline-reviewed-capture', '采集经过独立复核的代码基线', ['code-reference.json', 'page-skeleton.json'], `使用原范围 ${scope.reference} 调用 existing-code-reference.mjs capture；只对当前逐位置复核支持的候选记录有范围的例外，保留其证据与局限，后续功能验证仍须执行。`), independentReviewInputs, reviewedImportScope: scope };
+                  if (independent.status === 'done') completedReview = { ...completedReview, independentReview: independent };
+                  else if (independent.status === 'invalid') return { ...step('prebaseline-independent-blocked', '核对独立复核证据', [], '保留已有作业和证据，先核查失效或无法对账的独立复核。'), legacyBlock: { kind: 'evidence-blocked', category: 'independent-review-unverified', observedError: independent.reason || 'independent review evidence or job is unavailable or stale', ...(independent.jobId ? { jobId: independent.jobId } : {}), ...(independent.index ? { batchIndex: independent.index } : {}), retryPolicy: 'reconcile the existing review and current evidence before retrying' } };
+                }
               }
             }
           }
@@ -2235,6 +2518,26 @@ function automaticWorkStep(state, runDir, action) {
       return { ...step('freeze-code-reference', '从当前目标页生成或刷新 Existing 代码闭包与页面骨架', ['baseline-code-scope-input.json', 'code-reference.json', 'page-skeleton.json'], `内部根据当前需求、真实入口和路由生成范围输入，再调用 existing-code-reference.mjs capture。当前原因：${reference.reason}。不得使用模板 Replace 值，也不得复用已漂移的快照。`), ...(completedReview ? { professionalReview: completedReview } : {}) };
     }
     const display = existingBrowserCaptureFreshness(runDir, state, reference);
+    if (display.originalDisplayInvalid && state.locks?.visualPlanApproved) return { ...step('existing-runtime-watch-blocked', '核对已确认的原始页面证据', [], '保留原确认与现有证据，先受控核对缺失或变化的原始截图与 DOM；不能静默覆盖或反复补采。'), legacyBlock: { kind: 'evidence-blocked', category: 'existing-original-display-invalid', observedError: display.reason, retryPolicy: 'inspect and reconcile original evidence integrity before retrying', changed: true } };
+    if (display.runtimeSnapshotInvalid) return { ...step('existing-runtime-watch-blocked', '核对服务入口快照完整性', [], '保留已有证据和确认，先受控核对缺失或变化的入口快照；不能覆盖证据或反复重采。'), legacyBlock: { kind: 'evidence-blocked', category: 'existing-runtime-snapshot-invalid', observedError: display.reason, retryPolicy: 'inspect and reconcile immutable snapshot integrity before retrying', changed: true } };
+    if (display.runtimeWatchChanged && state.locks?.visualPlanApproved) {
+      const observation = currentExistingRuntimeObservation(runDir, state);
+      if (!observation?.comparison) return step('observe-existing-runtime-drift', '补采入口变化后的页面证据', ['evidence/existing-runtime-observation/*/binding.json'], '保留原确认与原基线，通过 existing-runtime-observe.mjs 使用原页面与视口补采当前浏览器证据，并生成可核对的对照。该观察不证明资源等价或自动放行。');
+      const review = runtimeDriftReviewState(runDir, observation);
+      if (review.status === 'select') return { ...step('runtime-drift-review-select', '调度运行入口变化的工程核对', ['advisories/runtime-drift-review/*/selection.json'], '调用 runtime-drift-review.mjs select，绑定当前补采、原始基线及已确认视觉方案，创建一个持久工程角色作业。'), runtimeObservation: observation };
+      if (review.status === 'record' || review.status === 'running') return { ...step('runtime-drift-review-record', '完成运行入口变化的工程核对', ['advisories/runtime-drift-review/runtime-drift-codebase-engineer-*.json'], review.reconcile ? '使用当前绑定和已完成的 review 文件调用 runtime-drift-review.mjs record，补登记原作业的结果；不得重派角色。' : '通过 agent-runtime.mjs claim 领取 runtime-drift-review 作业，使用现有租约由代码工程角色分别检查源码、视觉、功能和资源；通过 runtime-drift-review.mjs record 记录绑定判断。运行中作业只续接，不得重复派发；判断本身不授权继续。'), runtimeObservation: observation, reviewJob: review };
+      if (review.status === 'wait') return { ...step('runtime-drift-review-wait', '等待现有工程核对作业', [], '等待原作业完成、退避或受控恢复；不得重复派发。'), runtimeObservation: observation, reviewJob: review };
+      if (review.status === 'done' && usesCombinedPlan(state) && intactVisualPlanDecision(path.dirname(path.dirname(path.dirname(runDir))), { runDir, runId: state.runId }, state)) {
+        if (agentRuntimeStatus(runDir).jobs.some(job => job.status === 'running')) return { ...step('runtime-drift-review-wait', '等待现有角色作业', [], '保留确认与基线，等待运行中的角色完成或受控恢复后再重建基线。'), runtimeObservation: observation, runtimeReview: review };
+        const operations = inspectRunningOperations(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+        if (operations.deferred.length || operations.interrupted.length) return { ...step('prebaseline-operation-wait', '等待已有受控操作', [], '保留原确认和基线，等待已有操作结束；进程已退出时先受控恢复，状态不可核验时保留现场。不得并发重建或重复启动。'), pendingOperations: pendingOperationSummary(operations), runtimeObservation: observation, runtimeReview: review };
+        try {
+          runtimeRebaselineTargets(runDir, state, true);
+          return { ...step('rebaseline-existing-runtime', '保留历史确认并重新建立变化后的基线', ['invalidated/*', 'prompt-revisions.ndjson'], '通过 Router 受控转换保存原方案与基线，重新采集现状并让产品与设计角色重建方案；旧确认不再授权变化后的方案，随后只在视觉方案确认点请用户确认。'), runtimeObservation: observation, runtimeReview: review };
+        } catch { /* Missing original evidence cannot be safely archived. */ }
+      }
+      return { ...step('existing-runtime-watch-blocked', '核对已确认方案的服务入口变化', [], '保留原确认、原基线、补采与工程判断；专业判断不能替代缺失的原响应、功能及监听进程证据，也不能自行授权继续。'), runtimeObservation: observation, ...(review.status === 'done' ? { runtimeReview: review } : {}), legacyBlock: { kind: 'evidence-blocked', category: review.status === 'done' ? 'existing-runtime-source-drift' : 'existing-runtime-review-invalid', observedError: display.reason, retryPolicy: 'reconcile the changed declared runtime entry and captured resources before retrying', changed: true } };
+    }
     if (!display.ready) return step('capture-existing-browser-baseline', '采集并绑定当前 Existing 页面截图与 DOM 证据', ['browser-spec.json', 'evidence/existing-browser-capture.json'], `内部基于当前冻结代码引用和页面骨架生成浏览器规格并调用 browser-capture.mjs capture。当前原因：${display.reason}。截图和 DOM 必须绑定同一 sourceTreeHash，且仅作证据，不是用户确认。`);
     const baseline = existingVisualBaselineStatus(runDir, state);
     const scope = state.artifacts?.changeScope ? changeScopeStatus(runDir, state) : { ready: false, reason: 'change scope has not been recorded' };
@@ -2323,14 +2626,16 @@ function automaticWorkStep(state, runDir, action) {
     if (state.track === 'existing' && usesCombinedPlan(state) && state.gates?.gate2?.status === 'passed') {
       const reference = artifactFile(runDir, state.artifacts?.codeReference);
       let legacy = false;
-      try { legacy = read(reference).importInspection !== 'literal-relative-script-v5'; } catch {}
+      try { legacy = read(reference).importInspection !== 'literal-relative-script-v9'; } catch {}
       if (legacy) {
         const inputs = legacyExistingSnapshotInputs(runDir, state);
         const supplement = inputs.ready && legacyExistingInspection(runDir, state, { allowedSourceChanges: new Set(inputs.allowedTargets) });
         if (!supplement?.ready) {
           const running = operationRecords(runDir).some(item => item.receipt?.status === 'running' && item.receipt.action === 'verify' && item.receipt.script === 'existing-code-reference.mjs' && item.receipt.prebaselineContext?.command === 'inspect-legacy-snapshot' && item.receipt.authorizationRef !== process.env.APEX_ROUTER_AUTHORIZATION_REF);
           if (running) return step('legacy-snapshot-inspection-wait', '等待正在运行的旧版快照检查', [], '先检查现有受控操作与进程；不得并发重复扫描。');
-          if (!inputs.ready || state.artifacts?.unresolvedImportInspection) return { ...step('legacy-snapshot-inspection-blocked', '核对旧版实施前依赖证据', [], '保留已确认方案和原始快照，核对失效或未解决的依赖证据，不得重复扫描或放行。'), legacyBlock: { kind: 'evidence-blocked', category: 'legacy-baseline-unverified', observedError: inputs.reason || supplement?.reason || 'legacy snapshot inspection is unavailable', retryPolicy: 'reconcile original source and controlled evidence before retrying', changed: false } };
+          const priorInspection = inputs.ready && state.artifacts?.unresolvedImportInspection ? currentImportInspection(runDir, path.resolve(runDir, '..', '..', '..'), state.artifacts.unresolvedImportInspection, { allowedSourceChanges: new Set(inputs.allowedTargets), allowLegacySnapshot: true }) : null;
+          const scannerUpgrade = priorInspection?.reason === 'inspection scanner version changed';
+          if (!inputs.ready || (state.artifacts?.unresolvedImportInspection && !scannerUpgrade)) return { ...step('legacy-snapshot-inspection-blocked', '核对旧版实施前依赖证据', [], '保留已确认方案和原始快照，核对失效或未解决的依赖证据，不得重复扫描或放行。'), legacyBlock: { kind: 'evidence-blocked', category: 'legacy-baseline-unverified', observedError: inputs.reason || supplement?.reason || 'legacy snapshot inspection is unavailable', retryPolicy: 'reconcile original source and controlled evidence before retrying', changed: false } };
           const scopeValue = { routes: inputs.routes, codeEntrypoints: inputs.entrypoints }, scopeRef = `legacy-snapshot-inspection-scope-${sha(JSON.stringify(scopeValue)).slice(0, 20)}.json`, scopeFile = path.join(runDir, scopeRef);
           let scopeExists = false; try { fs.lstatSync(scopeFile); scopeExists = true; } catch (error) { if (error.code !== 'ENOENT') scopeExists = true; }
           if (scopeExists) { try { if (!artifactFile(runDir, scopeRef) || JSON.stringify(read(scopeFile)) !== JSON.stringify(scopeValue)) throw new Error('scope differs'); } catch { return { ...step('legacy-snapshot-inspection-blocked', '核对旧版实施前依赖范围', [], '已存在的范围输入不一致，保留现有文件并核对，不得覆盖。'), legacyBlock: { kind: 'evidence-blocked', category: 'legacy-baseline-unverified', observedError: 'legacy snapshot inspection scope input is inconsistent', retryPolicy: 'reconcile the existing scope input without overwriting it', changed: false } }; } }
@@ -2375,7 +2680,7 @@ function automaticWorkStep(state, runDir, action) {
       if (progress.status === 'missing-capture') return step('capture-formal-route-coverage', '采集所有已确认页面的正式运行证据', ['evidence/runtime-browser-capture.json'], `以 verify 调用 browser-capture.mjs，为每个 Stitch 页面采集匹配的正式路由和视口。当前原因：${progress.reason}。`);
       if (progress.status === 'pending') return step('verify-formal-stitch-screen', '逐页验证正式实现与已确认设计', ['evidence/parity/implementation-result-*.json'], `以 verify 调用 strict-replica.mjs runtime <run-dir> ${progress.captureId} ${progress.screenId}，核对该正式页面与对应冻结 Stitch 页面。${progress.reason || ''}`);
     }
-    if (!runFile('runtimeStateMatrix')) return step('capture-runtime-state-matrix', '校验正式页面的视口、状态与关键交互证据', ['runtime-state-matrix.json'], '先以 browser-capture.mjs 采集真实视口、状态及 formalJourneys 操作前后变化；为已确认 Demo 的每项任务保留受控交互回执，再以 verify 调用 stability-evidence.mjs verify <run-dir> <matrix-input.json> 校验并登记矩阵。');
+    if (!runFile('runtimeStateMatrix')) return step('capture-runtime-state-matrix', '校验正式页面的视口、状态与关键交互证据', ['runtime-state-matrix.json'], '先以 browser-capture.mjs 采集真实视口、状态及 formalJourneys 操作前后变化；非默认适用状态须在对应 screen 设置 stateAssertion（name、selector、textIncludes），以真实可见文字观察绑定截图；为已确认 Demo 的每项任务保留受控交互回执，再以 verify 调用 stability-evidence.mjs verify <run-dir> <matrix-input.json> 校验并登记矩阵。');
     if (usesCombinedPlan(state) && !runFile('verificationInventory')) return step('capture-verification-inventory', '采集当前正式项目的验证清单', ['verification-inventory.json'], '以 verify 调用 project-intake.mjs scan，只读扫描当前正式项目及声明的测试命令；不覆盖 Existing 的原始基线清单。');
     if (!runFile('verificationPlan')) return step('compile-verification-plan', '根据项目声明脚本编译验证计划', ['verification-plan.json'], '以 verify 调用 verification-planner.mjs generate；只选取项目已声明且安全的检查，不得猜测或虚构测试命令。');
     const pendingQuality = qualityVerificationPending(state, runDir);
@@ -2392,13 +2697,27 @@ function automaticWorkStep(state, runDir, action) {
       return step('compile-evidence-bound-industry-review', '生成并执行证据绑定的行业基准复核', ['industry-benchmark-review.json', 'industry-benchmark-evidence.json'], `基于本次正式页浏览器证据、冻结来源选择与视觉方案，为每项行业准则生成独立观察、评分和证据 ID，再以 verify 调用 industry-benchmark.mjs verify。不得复制视觉方案的计划分数，也不得把该内部复核变成用户确认。${repair}`);
     }
     const roles = roleStageState(state, runDir, 'verify');
-    if (roles !== 'ready' && roles !== 'not-required') return step(`verify-role-${roles}`, '完成验证阶段专业角色汇总', ['advisories/verify/selection.json', 'advisories/verify/*.json', 'advisories/verify/role-decision-summary.md'], roles === 'wait' ? roleWait : `通过 verify 调用 role-advisory.mjs ${roles}；产品角色对照需求记录、用户调整记录、产品方案、已确认 Demo、实施映射和正式证据，填写 productReview。requirementReview 对每条 successCriteria 与 acceptance 填写 source、从 0 开始的 index、criterion、verdict、productTasks、implementationTargets、evidenceIds、rationale、implementationRationale；无对应任务或代码目标时以空数组及理由说明。requestCoverage 填写 verdict、rationale、unmappedRequirements；存在调整记录时，revisionReviews 逐条填写 index、原记录 reason、verdict、rationale、criterionRefs 和 evidenceIds。证据不足或结果不符时如实记录 failed 或 unverified，修复后重新验证。不新增用户交互。`);
+    if (roles !== 'ready' && roles !== 'not-required') return step(`verify-role-${roles}`, '完成验证阶段专业角色汇总', ['advisories/verify/selection.json', 'advisories/verify/*.json', 'advisories/verify/role-decision-summary.md'], roles === 'wait' ? roleWait : `通过 verify 调用 role-advisory.mjs ${roles}；设计师查看已确认 Demo 与正式页面的对应截图、视口和状态，分别以 deliveryReview 记录 hierarchy、visualConsistency、responsiveStates 的判断、具体理由与绑定的 visualSandboxFiles 和 runtimeStateMatrix 路径；前端工程师检查已确认来源、实施映射与真实交互，分别记录 sourceParity、runtimeBehavior、responsiveStates，并引用相应绑定路径。每项包含 dimension、verdict、rationale、evidence；不能证明时保持阻断，不得编造通过。产品角色对照需求记录、用户调整记录、产品方案、已确认 Demo、实施映射和正式证据，填写 productReview。requirementReview 对每条 successCriteria 与 acceptance 填写 source、从 0 开始的 index、criterion、verdict、productTasks、implementationTargets、evidenceIds、rationale、implementationRationale；无对应任务或代码目标时以空数组及理由说明。requestCoverage 填写 verdict、rationale、unmappedRequirements；存在调整记录时，revisionReviews 逐条填写 index、原记录 reason、verdict、rationale、criterionRefs 和 evidenceIds；origin 为 runtime-evidence 的记录是运行环境变化，不得冒称用户新增要求。证据不足或结果不符时如实记录 failed 或 unverified，修复后重新验证。不新增用户交互。`);
   }
   if (action === 'register_runtime_demo') return step('register-runtime-demo', '登记已验证的运行时 Demo', ['registrations/runtime-demo-*.json'], usesCombinedPlan(state) ? '核验当前 Run 的 Demo、来源锁、运行时基线、视觉引用与候选证据均来自成功受控动作，再调用 Router register-runtime-demo；随后展示 Demo 并等待用户明确确认，确认后才提供路线选择。' : '核验当前 Run 的 Demo、来源锁、运行时基线、视觉引用与候选证据均来自成功受控动作，再登记、展示并按旧模型提供路线选择。');
   if (action === 'present_runtime_demo') return step('present-run-local-runtime-demo', '展示当前 Run 的运行时 Demo 并登记展示回执', ['presentations/runtime-demo-*.json'], '默认聊天内展示：读取 runtime-demo.json.chatPreview，与同 Run 的 visual-sandbox-files.json 核对哈希；以 chat-inline 登记 present-runtime-demo，在本轮 final 原样输出返回的 presentation.contentReference，随后按当前确认模型展示 Router 返回的 Demo 确认或路线选择。片段由同源 HTTP Demo 验收，不能用 URL iframe 或另画原型代替。此回执证明已准备输出，不伪称宿主已渲染或用户已点击。缺少片段或宿主不支持时，实际打开当前 Run 的 HTTP URL，以 browser-panel 及具体 fallback-reason 登记并说明原因。只有截图、源码或链接不算展示；禁止正式服务和其他 Run。');
   if (action === 'sync_stitch') {
     const unresolvedUploads = externalSubmissionIntents(runDir).filter(item => item.provider === 'stitch' && item.operation === 'upload' && !['consumed', 'not-submitted'].includes(item.status));
     if (unresolvedUploads.length) return step('inspect-pending-stitch-upload', '核查未完成的 Stitch 上传', ['run-ledger.sqlite'], `当前 Run 有 ${unresolvedUploads.length} 个上传状态尚未解决。只读运行 project-external-inspect.mjs inspect <run-dir>，核查已有远端结果和持久回执；结果不明时保留占位，不得重新上传、提交或仅凭本地进程退出认定远端失败。`);
+    if (!runFile('stitchFreeze')) {
+      const jobFile = artifactFile(runDir, 'stitch-job.json');
+      if (jobFile) {
+        try {
+          const job = read(jobFile);
+          if (['bound', 'pending'].includes(job.status) && job.projectId && job.screenId) {
+            const due = job.nextObservationAt === undefined ? null : Date.parse(job.nextObservationAt);
+            if (job.nextObservationAt !== undefined && (typeof job.nextObservationAt !== 'string' || !Number.isFinite(due))) return { ...step('stitch-observation-invalid', '核对 Stitch 观察等待状态', [], '保留现有任务与远端意图，检查无效的下一次观察时间；不得重新提交。'), legacyBlock: { kind: 'evidence-blocked', category: 'stitch-observation-invalid', observedError: 'invalid next observation time', retryPolicy: 'reconcile the existing job without submitting again', changed: false } };
+            if (due !== null && due > Date.now()) return { ...step('wait-stitch-observation', '等待 Stitch 下一次观察', [], '按下一次观察时间等待，保留现有任务；不得重传或重复提交，也不需要用户确认。'), nextObservationAt: job.nextObservationAt };
+            return { ...step('observe-stitch-candidate', '观察已有 Stitch 结果', ['stitch-job.json'], '以 observe_stitch 授权调用 stitch-sync.mjs await-screen，观察已绑定的原项目和 Screen；未就绪时按退避时间等待，不得重新提交。', 'observe_stitch'), nextObservationAt: job.nextObservationAt || null };
+          }
+        } catch { /* Other job evidence is handled by the existing integrity and recovery checks. */ }
+      }
+    }
     if (!runFile('stitchFreeze')) return step('create-stitch-candidate', '生成并冻结 Stitch 候选内容', ['evidence/stitch/freezes/stitch-freeze-*.json'], '以 sync_stitch 提交或恢复当前 Run 对应的 Stitch 作业，并将导出结果保存为内容寻址的冻结快照；以账本登记的路径为准，不得复用其它 Run 或 Session 的候选。需要 Stitch 设计语言适配时，可先以同一动作调用 stitch-sync.mjs skills <run-dir> list，再按需 load 所选技能；仅引用与已确认 Demo 一致的规则，不强制加载或静默修改设计。');
     if (usesCombinedPlan(state)) {
       const freeze = read(artifactFile(runDir, state.artifacts.stitchFreeze));
@@ -2489,11 +2808,15 @@ function allowedActions(state, runDir = null) {
   // the ledger.  This is intentionally checked before lifecycle/gate logic:
   // recovery is the only safe predecessor of every ordinary workflow action.
   if (runDir) {
+    const operations = inspectRunningOperations(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+    if (operations.deferred.some(item => !['gateway-live', 'subprocess-group-live'].includes(item.reason))) return ['inspect_run'];
     try {
       if (reconcileRun(runDir).status !== 'consistent') return ['inspect_run', 'recover'];
     } catch {
       return ['inspect_run', 'recover'];
     }
+    if (inventoryPublicationRecoveryInputs(runDir).status !== 'none' || referencePublicationState(runDir).status !== 'none' || stitchJobPublicationInputs(runDir).status !== 'none' || unrecoveredBaselineProcessCrash(runDir)) return ['inspect_run', 'recover'];
+    if (operations.interrupted.length) return operations.deferred.length ? ['inspect_run'] : ['inspect_run', 'recover'];
   }
   if (state.lifecycle === 'cancelled') return ['inspect_run', 'recover'];
   if (state.lifecycle === 'handed-off') return ['inspect_run', 'recover', 'resume_handoff'];
@@ -2589,6 +2912,9 @@ function nextRequiredAction(state, runDir = null) {
     } catch {
       return 'recover';
     }
+    if (inventoryPublicationRecoveryInputs(runDir).status !== 'none' || referencePublicationState(runDir).status !== 'none' || stitchJobPublicationInputs(runDir).status !== 'none' || unrecoveredBaselineProcessCrash(runDir)) return 'recover';
+    const operations = inspectRunningOperations(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+    if (operations.interrupted.length || operations.deferred.some(item => !['gateway-live', 'subprocess-group-live'].includes(item.reason))) return 'recover';
   }
   if (state.lifecycle === 'active' && state.gates?.gate2?.status === 'passed' && state.locks?.implementationAllowed && usesCombinedPlan(state) && !postGateImplementationCurrent(state, runDir)) {
     const approval = runDir && confirmedDemoReceipt(path.dirname(path.dirname(path.dirname(runDir))), { runDir, runId: state.runId }, state);
@@ -2708,25 +3034,32 @@ function executionDirective(state, runDir = null) {
     try { resolveTasteSkill(); requiredSkillRestored = true; } catch {}
   }
   let optionalSkillHandled = false;
-  if (latestFailure?.category === 'optional-skill-unavailable' && latestFailure.script === 'agent-runtime.mjs') {
+  if (['optional-skill-unavailable', 'optional-skill-budget-insufficient', 'operation-interrupted'].includes(latestFailure?.category) && latestFailure.script === 'agent-runtime.mjs') {
     try {
       const context = latestFailure.optionalSkillContext, job = agentRuntimeStatus(runDir, context.jobId).jobs[0];
       const expectedAction = { gate1: 'analyze_requirement', visual: 'plan_visual', implementation: 'compile_visual_bundle' }[context.stage];
       const live = expectedAction === action && currentStep.id === `${context.stage}-role-record` && /^[a-z0-9][a-z0-9-]{0,127}$/.test(context.name || '') && /^sha256:[a-f0-9]{64}$/.test(context.expectedSha256 || '') && job && job.stage === context.stage && job.status === 'running' && job.attempt === context.attempt && Number.isFinite(Date.parse(job.leaseExpiresAt)) && Date.parse(job.leaseExpiresAt) > Date.now();
       if (live) {
         const restored = availableAgentSkills(job.stage, job.payload?.roleId).some(skill => skill.name === context.name && skill.sha256 === context.expectedSha256);
-        optionalSkillHandled = true;
-        currentStep.details += restored ? ` 已恢复可选 Skill ${context.name}；让该运行中角色使用原租约重试加载，不得启动重复角色。` : ` 可选 Skill ${context.name} 当前不可用；保留失败回执，由该运行中角色记录原因并选择不使用或其他适用能力，不得重复相同失败或启动重复角色。`;
+        const interrupted = latestFailure.category === 'operation-interrupted';
+        const recovered = interrupted && recoveredOptionalSkillReceipt(runDir, latestFailure.operationReceipt, context);
+        const interruptions = recovered ? recoveredOptionalSkillReceipts(runDir, context).length : 0;
+        optionalSkillHandled = interrupted ? Boolean(recovered && restored && interruptions <= 2) : true;
+        if (optionalSkillHandled) currentStep.details += interrupted ? ` 可选 Skill ${context.name} 的网关及本机进程组已退出，但内容是否送达仍未知；若原角色仍需该技能，可使用原租约进行一次受控重试并为再次加载预留预算，不得声称旧加载已成功或重复派发角色。` : latestFailure.category === 'optional-skill-budget-insufficient' ? ` 可选 Skill ${context.name} 的预算不足；保留失败回执，由原角色选择不使用或在预算状态确实变化后重试，不得重复启动角色。` : restored ? ` 已恢复可选 Skill ${context.name}；让该运行中角色使用原租约重试加载，不得启动重复角色。` : ` 可选 Skill ${context.name} 当前不可用；保留失败回执，由该运行中角色记录原因并选择不使用或其他适用能力，不得重复相同失败或启动重复角色。`;
       }
     } catch {}
   }
   const releasedRuntimeStart = action === 'generate_visual' && latestFailure?.category === 'runtime-start-locked' && latestFailure.script === 'visual-sandbox-runtime.mjs' && runtimeStartLockAvailable(runDir);
   const recoveredRuntime = action === 'generate_visual' && latestFailure?.category === 'runtime-recovery-unavailable' && latestFailure.script === 'visual-sandbox-runtime.mjs' && recoveredRuntimeReady(runDir, state.runId);
-  const automaticallyRemediableFailure = ((latestFailure?.category === 'source-drift' && currentStep.id === 'freeze-code-reference' && sourceDriftRetries <= 1) || (latestFailure?.category === 'unresolved-local-import' && latestFailure.unresolvedImportCauseChanged) || (latestFailure?.category === 'required-skill-drift' && currentStep.id === 'visual-role-repair') || requiredSkillRestored || optionalSkillHandled || releasedRuntimeStart || recoveredRuntime || latestFailure?.category === 'obsolete-boundary-snapshot');
+  const correctedCapture = action === 'verify' && currentStep.id === 'capture-formal-runtime-source-provenance' ? correctedStateCapture(runDir, latestFailure) : null;
+  if (correctedCapture) currentStep.details = `状态断言已修正且原失败回执可核验；使用 verify 对 ${correctedCapture.baseUrl} 和当前 Run 内 ${correctedCapture.spec} 重新执行 browser-capture.mjs capture。保留原失败回执；同一断言再次失败时不得重复采集。`;
+  const automaticallyRemediableFailure = ((latestFailure?.category === 'source-drift' && currentStep.id === 'freeze-code-reference' && sourceDriftRetries <= 1) || (latestFailure?.category === 'runtime-review-stale' && (currentStep.id === 'observe-existing-runtime-drift' || currentStep.id.startsWith('runtime-drift-review-'))) || (latestFailure?.category === 'runtime-review-interrupted' && (latestFailure.runtimeReviewInterruptedAttempts < 3 || runtimeReviewEnvironmentChanged(runDir, latestFailure.runtimeReviewCrashContext)) && (currentStep.id === 'observe-existing-runtime-drift' || ['runtime-drift-review-select', 'runtime-drift-review-record'].includes(currentStep.id)) && !unrecoveredBaselineProcessCrash(runDir)) || (latestFailure?.category === 'unresolved-local-import' && latestFailure.unresolvedImportCauseChanged) || (latestFailure?.category === 'required-skill-drift' && currentStep.id === 'visual-role-repair') || requiredSkillRestored || optionalSkillHandled || correctedCapture || releasedRuntimeStart || recoveredRuntime || latestFailure?.category === 'obsolete-boundary-snapshot');
   const reviewFailure = latestFailure?.category === 'unresolved-local-import' ? pendingPrebaselineFailure(runDir, state, latestFailure) : null;
   const reviewStep = currentStep.id === 'inspect-unresolved-imports' || currentStep.id.startsWith('prebaseline-');
-  const reviewCanProceed = reviewFailure && !reviewFailure.interrupted && reviewFailure.changed && (reviewStep || currentStep.id === 'freeze-code-reference');
-  const safeObservation = currentStep.id === 'prebaseline-operation-wait' || (currentStep.id === 'prebaseline-role-wait' && ['running', 'wait'].includes(prebaselineImportRoleState(runDir, state).status));
+  const reviewCaptureChanged = reviewFailure?.command === 'capture' && reviewStep && (currentStep.id !== 'prebaseline-reviewed-capture' || currentStep.independentReviewInputs?.sha256 !== reviewFailure.reviewInputsSha256);
+  const reviewCanProceed = reviewFailure && !reviewFailure.interrupted && (reviewFailure.changed || reviewCaptureChanged) && (reviewStep || currentStep.id === 'freeze-code-reference');
+  const safeIndependentReconcile = currentStep.id === 'prebaseline-independent-record' && currentStep.independentJob?.reconcile === true && reviewFailure?.script === 'prebaseline-independent-review.mjs' && reviewFailure.command === 'record' && reviewFailure.signal === 'SIGKILL' && reviewFailure.ledgerIntegrity !== 'unverified' && !reviewFailure.interrupted;
+  const safeObservation = safeIndependentReconcile || currentStep.id === 'prebaseline-operation-wait' || currentStep.id === 'prebaseline-independent-wait' || (currentStep.id === 'prebaseline-role-wait' && ['running', 'wait'].includes(prebaselineImportRoleState(runDir, state).status));
   let blockingOperation = currentStep.legacyBlock || (action === 'recover' ? unresolvedPostGateRecovery(runDir, state) : null) || continuationStall(runDir, action, currentStep.id) || (reviewFailure ? (reviewCanProceed || safeObservation ? null : reviewFailure) : ((automaticallyRemediableFailure || (latestFailure?.category === 'unresolved-local-import' && reviewStep)) ? null : latestFailure));
   if (blockingOperation?.category === 'unresolved-local-import' && currentStep.professionalReview) blockingOperation = { ...blockingOperation, professionalReview: currentStep.professionalReview };
   const { professionalReview: internalReview, legacyBlock: internalLegacyBlock, ...publicCurrentStep } = currentStep;
@@ -2751,6 +3084,16 @@ function executionDirective(state, runDir = null) {
       ? { action, required: true, runner: 'apex-router.mjs', command: 'register-runtime-demo', mode: 'run-after-router-authorize' }
       : action === 'present_runtime_demo'
       ? { action, required: true, runner: 'apex-router.mjs', command: 'present-runtime-demo', mode: 'emit-verified-chat-fragment-in-final-or-open-run-http-fallback', forbiddenTargets: ['file-url', 'formal-project-service', 'other-run-demo'] }
+      : currentStep.id === 'observe-stitch-candidate'
+        ? { action: 'observe_stitch', required: true, runner: 'apex-action.mjs', command: 'stitch-sync.mjs await-screen', mode: 'observe-existing-job-only' }
+      : currentStep.id === 'wait-stitch-observation'
+        ? { action, required: false, runner: 'host-controlled-wait', mode: 'wait-until-next-observation', nextObservationAt: currentStep.nextObservationAt }
+      : ['prebaseline-role-wait', 'prebaseline-independent-wait', 'runtime-drift-review-wait'].includes(currentStep.id)
+        ? { action, required: false, runner: 'host-controlled-wait', mode: 'wait-for-existing-role-and-recheck-router', ...(currentStep.waitRole ? { waitJobId: currentStep.waitRole.jobId, waitLeaseExpiresAt: currentStep.waitRole.leaseExpiresAt } : {}) }
+      : ['prebaseline-operation-wait', 'operation-recovery-wait', 'legacy-snapshot-inspection-wait'].includes(currentStep.id)
+        ? { action, required: false, runner: 'host-controlled-wait', mode: 'wait-for-existing-operation-and-recheck-router' }
+      : ['rebaseline-existing-runtime', 'rebaseline-existing-source'].includes(currentStep.id)
+        ? { action, required: true, runner: 'apex-router.mjs', command: 'transition rebaseline-existing-runtime', mode: 'run-after-router-authorize' }
       : ['open_gate2', 'pass_proof', 'open_gate3', 'revoke_visual', 'repair_visual_source_identity'].includes(action)
         ? { action, required: true, runner: 'apex-router.mjs', command: `transition ${action === 'revoke_visual' ? 'revoke-stitch' : action === 'repair_visual_source_identity' ? 'repair-visual-source-identity' : action.replaceAll('_', '-')}`, mode: 'run-after-router-authorize' }
         : action === 'implement'
@@ -3174,7 +3517,9 @@ function verifyAuthorization(root, run, sessionId, reference, action) {
   return token;
 }
 const approvalControllerCommand = gate => ({ gate1: 'pass-gate1', 'visual-plan': 'confirm-visual-plan', stitch: 'confirm-stitch', implementation: 'confirm-implementation' }[gate]);
-function recoverRecordedApproval(root, run, sessionId) {
+function recoverRecordedApproval(root, run, sessionId, locked = false) {
+  if (!locked) return withBaselineApprovalLock(run.runDir, () => recoverRecordedApproval(root, run, sessionId, true));
+  if (inventoryPublicationRecoveryInputs(run.runDir).status !== 'none' || referencePublicationState(run.runDir).status !== 'none' || stitchJobPublicationInputs(run.runDir).status !== 'none') return null;
   let state = reconcileGateDependencyState(run.runDir, stateOf(run.runDir));
   const approvals = path.join(run.runDir, 'approvals');
   if (!fs.existsSync(approvals) || ['cancelled', 'handed-off'].includes(state.lifecycle)) return null;
@@ -3218,8 +3563,12 @@ function recoverRecordedApproval(root, run, sessionId) {
   }
 }
 function approvalReceipt(root, run, sessionId, gate, approvalId, references) {
+  return withBaselineApprovalLock(run.runDir, () => approvalReceiptLocked(root, run, sessionId, gate, approvalId, references));
+}
+function approvalReceiptLocked(root, run, sessionId, gate, approvalId, references) {
   if (!['gate1', 'visual-plan', 'stitch', 'implementation'].includes(gate) || !approvalId || !references.length) fail('approval requires gate1|visual-plan|stitch|implementation, an approval id, and at least one run-relative artifact');
-  const recovered = recoverRecordedApproval(root, run, sessionId);
+  if (inventoryPublicationRecoveryInputs(run.runDir).status !== 'none' || referencePublicationState(run.runDir).status !== 'none' || stitchJobPublicationInputs(run.runDir).status !== 'none') fail('publication recovery must finish before recording a confirmation');
+  const recovered = recoverRecordedApproval(root, run, sessionId, true);
   // Recovery may archive stale receipts or reconcile dependent artifacts.
   // Re-read through the same dependency reconciler used by status before
   // deciding whether the current confirmation is available.
@@ -3469,22 +3818,62 @@ function finishRevisionArchives(runDir, transactionId) {
   }
 }
 
-function recordPromptRevision(root, run, sessionId, checkpoint, impact, reason, replay = null) {
+const runtimeRebaselineArtifacts = ['projectInventory', 'codeReference', 'pageSkeleton', 'unresolvedImportInspection', 'existingBaseline', 'functionalFreeze', 'changeScope', 'experienceStrategy', 'experienceQualityEvidence', 'gate1Presentation', 'gate1PresentationManifest'];
+function runtimeRebaselineTargets(runDir, state, verify) {
+  const root = fs.realpathSync(runDir), targets = [];
+  for (const name of runtimeRebaselineArtifacts) {
+    const reference = state.artifacts?.[name];
+    if (!reference) { if (verify && ['projectInventory', 'codeReference', 'pageSkeleton', 'existingBaseline'].includes(name)) throw new Error(`runtime rebaseline is missing ${name}`); continue; }
+    if (typeof reference !== 'string' || path.isAbsolute(reference)) throw new Error(`invalid runtime rebaseline reference: ${name}`);
+    const file = path.resolve(root, reference);
+    if (!file.startsWith(`${root}${path.sep}`)) throw new Error(`runtime rebaseline reference escapes the Run: ${name}`);
+    if (verify && (!fs.lstatSync(file).isFile() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`))) throw new Error(`runtime rebaseline evidence is unavailable: ${name}`);
+    targets.push(reference);
+  }
+  if (verify) {
+    const baseline = read(artifactFile(runDir, state.artifacts.existingBaseline)), reference = baseline.displayEvidence?.path;
+    const file = artifactFile(runDir, reference);
+    if (reference !== 'evidence/existing-browser-capture.json' || !file || sha256File(file) !== baseline.displayEvidence.hash || !fs.lstatSync(file).isFile()) throw new Error('runtime rebaseline original browser evidence is unavailable');
+    targets.push(reference);
+  } else targets.push('evidence/existing-browser-capture.json');
+  return [...new Set(targets)];
+}
+function recordPromptRevision(root, run, sessionId, checkpoint, impact, reason, replay = null, internalRuntimeRebaseline = false) {
   const state = stateOf(run.runDir);
-  const allowed = ['gate1', 'visual-plan', 'visual', 'stitch', 'implementation'];
+  const allowed = ['gate1', 'visual-plan', 'visual', 'stitch', 'implementation', 'runtime-drift'];
   if (!allowed.includes(checkpoint) || !['visible', 'implementation-only', 'non-baseline'].includes(impact) || !reason) fail('revision requires gate1|visual-plan|visual|stitch|implementation, visible|implementation-only|non-baseline, and a reason');
+  if (checkpoint === 'runtime-drift' && ((!replay && !internalRuntimeRebaseline) || impact !== 'visible' || state.track !== 'existing')) fail('runtime rebaseline requires an authorized internal transition');
   if (!replay && ['visual-plan', 'visual'].includes(checkpoint) && state.gates?.gate1?.status !== 'passed' && !(usesCombinedPlan(state) && checkpointReady(state, run.runDir, 'gate1'))) fail('visual prompt revision requires a current product plan');
   if (!replay && checkpoint === 'stitch' && !state.locks?.effectApproved) fail('Stitch prompt revision requires confirmed effect image');
   if (!replay && checkpoint === 'implementation' && !state.locks?.stitchCurrent && !state.locks?.stitchSkipped) fail('implementation prompt revision requires sealed or explicitly skipped Stitch');
   const transactionId = replay?.transactionId || crypto.randomUUID(), initialStateHash = sha256Text(JSON.stringify(state));
   if (replay && (replay.baseStateHash !== initialStateHash || replay.stateRevision !== Number(state.revision || 0))) fail('revision base state changed before replay');
-  if (!replay) beginRevisionTransaction(run.runDir, { protocol: 2, type: 'prompt-revision-transaction-started', transactionId, at: now(), sessionId, checkpoint, impact, reason, stateRevision: Number(state.revision || 0), baseStateHash: initialStateHash, ownerPid: process.pid, ownerHost: os.hostname() });
+  if (!replay) beginRevisionTransaction(run.runDir, { protocol: 2, type: 'prompt-revision-transaction-started', transactionId, at: now(), sessionId, checkpoint, impact, reason, fenceAgentClaims: checkpoint === 'runtime-drift', stateRevision: Number(state.revision || 0), baseStateHash: initialStateHash, ownerPid: process.pid, ownerHost: os.hostname() });
   const gate2Open = state.gates?.gate2?.status === 'passed' && state.locks?.implementationAllowed === true;
   const approvalsBefore = { gate1: state.gates?.gate1?.status === 'passed', 'visual-plan': state.locks?.visualPlanApproved === true, stitch: state.locks?.stitchApproved === true, implementation: state.locks?.implementationApproved === true };
   let revisionOutcome = { kind: 'current-checkpoint-revision', checkpoint, impact, reopenedApprovedCheckpoints: [], message: '调整只影响当前未确认工件；将自动重建后回到同一确认点。' };
   if (impact === 'non-baseline') {
     appendEvent(run.runDir, { type: 'prompt-revision-no-baseline-change', sessionId, checkpoint, reason, preserved: ['approvals', 'gate2', 'implementation-authority'] });
     revisionOutcome = { kind: 'non-baseline-clarification', checkpoint, impact, reopenedApprovedCheckpoints: [], message: '该补充未改变已冻结字段；已记录，不解锁任何已确认方案。' };
+  } else if (checkpoint === 'runtime-drift') {
+    const targets = runtimeRebaselineTargets(run.runDir, state, !replay);
+    const jobs = agentRuntimeStatus(run.runDir).jobs;
+    if (jobs.some(job => job.status === 'running')) fail('runtime rebaseline must wait for running Agent jobs');
+    for (const stage of ['prebaseline', 'baseline', 'gate1', 'visual', 'implementation', 'verify']) {
+      const pending = jobs.filter(job => job.stage === stage && job.status === 'queued').map(job => job.jobId);
+      if (pending.length) supersedeQueuedAgentJobs(run.runDir, stage, pending);
+    }
+    invalidateConfirmationEpochs(state, ['gate1', 'visual-plan', 'demo', 'stitch', 'implementation']);
+    const invalidated = invalidateVisualIntermediates(run.runDir, 'runtime-drift-rebaseline', transactionId, targets);
+    const invalidatedRoles = invalidateRoleStages(run.runDir, state, ['prebaseline', 'baseline', 'gate1', 'visual', 'implementation', 'verify'], 'runtime-drift-rebaseline', transactionId);
+    const cleared = clearArtifactReferences(state, [...runtimeRebaselineArtifacts, ...visualAndImplementationArtifacts]);
+    state.gates.gate1 = { status: 'pending', at: now(), evidence: ['runtime-drift-rebaseline'] };
+    state.gates.gate2 = { status: 'revoked', at: now(), evidence: ['runtime-drift-rebaseline'] };
+    const revoked = revokeDownstreamDeliveryState(state, 'runtime-drift-rebaseline');
+    for (const name of ['requirementsApproved', 'visualPlanApproved', 'effectApproved', 'visualApproved', 'stitchApproved', 'stitchSkipped', 'stitchCurrent', 'implementationApproved', 'implementationAllowed']) state.locks[name] = false;
+    state.deliveryRoute = null; state.pendingDeliveryRoute = null; state.pendingDeliveryRouteReceipt = null; state.phase = 'E-01 BASELINE';
+    appendEvent(run.runDir, { type: 'runtime-drift-rebaseline-started', sessionId, reason, invalidated, invalidatedRoles, cleared, revoked, preserved: ['prior-approval-receipts', 'source-snapshot-objects', 'original-user-intent', 'runtime-observation-and-review'] });
+    revisionOutcome = { kind: 'runtime-drift-rebaseline', checkpoint, impact, reopenedApprovedCheckpoints: ['visual-plan'], requiredNextConfirmation: '确认视觉改造方案', message: '运行环境变化无法证明与原确认等价；已保留原确认及证据，将重新采集基线并重建设计方案后请求确认。' };
   } else if (checkpoint === 'gate1') {
     invalidateConfirmationEpochs(state, ['gate1', 'visual-plan', 'demo', 'stitch', 'implementation']);
     const previouslyApproved = state.gates?.gate1?.status === 'passed';
@@ -3524,8 +3913,15 @@ function recordPromptRevision(root, run, sessionId, checkpoint, impact, reason, 
     revisionOutcome = { kind: 'post-gate2-implementation-revision', checkpoint, impact, reopenedApprovedCheckpoints: [], message: '该调整未改变冻结视觉、动效、依赖或映射；保留 Gate 2 与实施权限，但交付前必须重新通过 Gate 3。' };
   }
   state.revision = Number(state.revision || 0) + 1; state.updatedAt = now();
-  const revision = { at: now(), sessionId, checkpoint, impact, reason, stateRevision: state.revision, transactionId, revisionOutcome };
+  const revision = { at: now(), sessionId, checkpoint, impact, reason, ...(checkpoint === 'runtime-drift' ? { origin: 'runtime-evidence' } : {}), stateRevision: state.revision, transactionId, revisionOutcome };
   commitRunState(run.runDir, state, { reason: 'prompt-revision-state', expectedStateHash: initialStateHash, event: { type: 'prompt-revision-state-committed', transactionId, stateHash: sha256Text(JSON.stringify(state)), revision } });
+  if (checkpoint === 'runtime-drift') {
+    const reconciliation = reconcileRun(run.runDir);
+    const events = invalidationEvents(run.runDir).filter(event => event.transactionId === transactionId);
+    const references = archivedMissingReferences(run.runDir, reconciliation.issues, events, state);
+    const hashes = Object.fromEntries(reconciliation.issues.filter(issue => references.includes(issue.reference)).map(issue => [issue.reference, issue.expectedSha256]));
+    archiveArtifacts(run.runDir, references, 'runtime-rebaseline-verified-archive', { expectedHashes: hashes });
+  }
   appendEvent(run.runDir, { type: 'prompt-revised', sessionId, checkpoint, impact, reason });
   appendEvent(run.runDir, { type: 'revision-outcome-recorded', sessionId, ...revisionOutcome });
   finalizeCommittedRevision(run.runDir, transactionId);
@@ -3749,6 +4145,22 @@ try {
     if (!projectArg || !requestedRunId || !sessionId || !authorizationRef || !transition) fail('usage: transition <project-root> <run-id> <session-id> <authorization-ref> <open-gate2|pass-proof|open-gate3|revoke-stitch|repair-visual-source-identity|checkpoint> [args...]');
     const root = projectRoot(projectArg); const run = selectRun(root, assertSessionBinding(root, sessionId, requestedRunId));
     const state = stateOf(run.runDir);
+    if (transition === 'rebaseline-existing-runtime') {
+      if (transitionArgs.length) fail('runtime rebaseline does not accept caller-supplied evidence');
+      const result = withBaselineApprovalLock(run.runDir, () => {
+        verifyAuthorization(root, run, sessionId, authorizationRef, 'collect_existing_baseline');
+        const current = stateOf(run.runDir), step = automaticWorkStep(current, run.runDir, 'collect_existing_baseline');
+        const operations = inspectRunningOperations(run.runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || '');
+        if (operations.deferred.length || operations.interrupted.length) fail('baseline rebaseline must wait for existing controlled operations or recover interrupted ones');
+        if (step?.id !== 'rebaseline-existing-source' && (step?.id !== 'rebaseline-existing-runtime' || step.runtimeReview?.status !== 'done' || !step.runtimeObservation?.binding)) fail('runtime rebaseline requires the current completed review and intact approval');
+        const approval = intactVisualPlanDecision(root, run, current);
+        if (!approval) fail('runtime rebaseline requires the intact visual approval');
+        const reason = step.id === 'rebaseline-existing-source' ? `已确认的项目源码或依赖范围发生变化；保留原确认并重建当前基线。原确认：${approval}；变化：${step.sourceDriftReason}` : `运行入口变化，原响应或行为无法证明等价；保留原确认并重建当前基线。原确认：${approval}；补采：${step.runtimeObservation.binding}；工程核对：${step.runtimeReview.review}`;
+        return recordPromptRevision(root, run, sessionId, 'runtime-drift', 'visible', reason, null, true);
+      });
+      appendEvent(run.runDir, { type: 'state-transition', sessionId, transition });
+      json({ status: 'transitioned', transition, ...result });
+    } else {
     const commandByTransition = { 'open-gate2': 'open-gate2', 'pass-proof': 'pass-proof', 'open-gate3': 'open-gate3', 'revoke-stitch': 'revoke-stitch', 'repair-visual-source-identity': 'repair-visual-source-identity', checkpoint: 'checkpoint' };
     const controllerCommand = commandByTransition[transition];
     if (!controllerCommand) fail(`unsupported transition: ${transition}`);
@@ -3762,5 +4174,6 @@ try {
     if (result.status !== 0) fail((result.stderr || result.stdout).trim());
     appendEvent(run.runDir, { type: 'state-transition', sessionId, transition });
     json({ status: 'transitioned', transition, ...routerState(root, { ...run, state: stateOf(run.runDir) }, sessionId) });
+    }
   } else fail('commands: intake | restart | reinvoke | revise | cancel | skip | skip-stage | register-gate1-presentation | register-runtime-demo | register-implementation | present-runtime-demo | confirm-demo | select-route | handoff | resume-handoff | queue-mutation | claim-mutation | review | resume | status | lease | authorize | approve | verify-authorization | transition');
 } catch (error) { fail(error.message); }

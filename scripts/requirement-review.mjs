@@ -34,7 +34,7 @@ export function validateRequirementReview(runDir, state, review, requestCoverage
     if (revisions.some(item => typeof item?.reason !== 'string' || !item.reason.trim() || !item.checkpoint || !item.impact)) throw new Error('requirement revision is incomplete');
   }
   const revisionReviews = requestCoverage.revisionReviews;
-  if (revisions.length && (!Array.isArray(revisionReviews) || revisionReviews.length !== revisions.length)) throw new Error('product review must cover every recorded user revision');
+  if (revisions.length && (!Array.isArray(revisionReviews) || revisionReviews.length !== revisions.length)) throw new Error('product review must cover every recorded revision');
   if (revisionReviews !== undefined && (!Array.isArray(revisionReviews) || revisionReviews.length !== revisions.length)) throw new Error('product revision review does not match the revision log');
   const reviewedRevisions = new Set();
   for (const item of revisionReviews || []) {

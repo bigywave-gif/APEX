@@ -10,6 +10,8 @@
 2. 当前宿主是否具备运行 APEX 的最小能力
 3. 当前宿主是否已安装 APEX 所声明的关键增强层能力
 
+轻量预检只运行本地依赖检查。输出中的 `hostHooks.trustStatus=not-checked` 表示 Hook 信任状态由实际 Codex 宿主判定。安装或变更 Hook 后，在桌面「设置 → Hooks」或 CLI 的 `/hooks` 中查看 APEX 的两项命令。已启用且已信任的 `PreToolUse` 用于工具调用前刷新旧会话，`Stop` 用于在 Router 要求继续时阻止回合提前结束。日常预检无需启动额外宿主或模型回合。
+
 ## 输入
 
 - `manifest.yaml`
@@ -42,6 +44,7 @@ next_action:
 - `manifest.yaml` 可读
 - 必需能力全部满足
 - 必需 Skill 的真实 `SKILL.md` 可读
+- 带锁定哈希的必需 Skill 与登记的来源内容一致；同名或别名存在多个副本时优先选择哈希匹配的副本
 - Node.js、Git 与 npm 可执行
 
 ### `ready-with-risks`
@@ -75,3 +78,5 @@ next_action:
 - `Preflight` 不读取具体项目代码做产品判断
 - `Preflight` 只检查宿主与 APEX 本体的可运行性
 - `Preflight` 只验证在线素材注册表结构，不提前强制选择素材来源；实际依赖解析在 Visual 阶段按任务执行
+
+Stitch 能力发现中的工具名称匹配仅是候选，不证明其图片参数、鉴权或副作用合同可用。当前 APEX 没有经过验证的原生 MCP 图片提交适配器；即使出现候选工具，`capabilities` 也将 `nativeImageSubmissionAvailable` 标为 `false`，并保留受控浏览器提交路线。图片输入状态为 `null` 表示尚未核验，不应将名称未匹配解释为服务肯定不支持，也不应将候选名称视为可直接提交的授权。

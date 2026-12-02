@@ -1,8 +1,8 @@
 # 资源治理晾晒大屏 Design QA
 
-- source visual: `/Users/fredyw/.codex/generated_images/019f5b93-fe00-7b02-bd42-69b7cb55fc63/exec-52ec7776-2777-4763-abe0-957692e1a9cd.png`
-- implementation screenshot: `/Users/fredyw/code/student-system/output/resource-governance-wallboard/implementation.png`
-- comparison evidence: `/Users/fredyw/code/student-system/output/resource-governance-wallboard/design-comparison.png`
+- source visual: 历史本机生成图，未随仓库提供。
+- implementation screenshot: `implementation.png`
+- comparison evidence: `design-comparison.png`
 - viewport: `1920 × 1080`
 - tested state: live demo at `http://127.0.0.1:4317/`
 

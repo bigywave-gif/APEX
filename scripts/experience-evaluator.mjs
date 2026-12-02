@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { commitRunState, readRunStateForUpdate } from './run-ledger.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function die(message) { console.error(`Experience evaluator failed: ${message}`); process.exit(1); }
@@ -76,11 +77,14 @@ if (command === 'evaluate') {
   // result and the strategy that it evaluated in the same authorization-bound
   // state transition, rather than requiring a later manual state registration.
   const strategyFile = path.join(runDir, 'experience-strategy.json');
+  withBaselineApprovalLock(runDir, () => {
+  const current = readRunStateForUpdate(runDir); if (current.expectedStateHash !== expectedStateHash || current.state.gates?.gate1?.status === 'passed' || current.state.locks?.visualPlanApproved) die('run state changed before experience strategy publication');
   if (sourceStrategy !== strategyFile) write(strategyFile, read(sourceStrategy));
   const result = evaluate(read(strategyFile)); result.strategyHash = hash(strategyFile);
   const output = path.join(runDir, 'experience-quality-evidence.json'); write(output, result);
   updateState(runDir, { experienceStrategy: 'experience-strategy.json', experienceQualityEvidence: 'experience-quality-evidence.json' }, state, expectedStateHash);
   console.log(JSON.stringify({ strategy: strategyFile, evidence: output, status: result.status, score: result.score, threshold: result.threshold })); if (result.status !== 'passed') process.exitCode = 2;
+  });
 } else {
   const candidatesFile = path.resolve(inputArg); const candidates = read(candidatesFile); const strategyFile = path.join(runDir, state.artifacts.experienceStrategy || 'experience-strategy.json');
   const output = path.join(runDir, 'design-candidates.json');

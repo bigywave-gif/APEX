@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { gate1RoleSummaryCurrent, visualRoleSummaryCurrent, approvedRoleSummariesCurrent } from './role-summary-binding.mjs';
+import { gate1RoleSummaryCurrent, visualRoleSummaryCurrent, approvedRoleSummariesCurrent, visualProductInputsCurrent } from './role-summary-binding.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-role-summary-binding-'));
 try {
@@ -30,5 +30,12 @@ try {
   fs.symlinkSync(path.join(root, 'outside.md'), path.join(run, 'link.md')); fs.writeFileSync(path.join(root, 'outside.md'), 'product decision');
   assert.equal(gate1RoleSummaryCurrent({ ...state, artifacts: { roleDecisionSummaries: { gate1: 'link.md' } } }, run, { sources: { roleDecisionSummary: { path: 'link.md', sha256: hash } } }), false);
   assert.equal(gate1RoleSummaryCurrent({}, run, {}), true);
-  console.log(JSON.stringify({ status: 'passed', checks: 10 }));
+  const combined = { ...state, roleChain: {enabled: true, confirmationModel: 'two-confirmations'} };
+  assert.equal(visualProductInputsCurrent(combined, run, []), false);
+  assert.equal(visualProductInputsCurrent({...combined, gates:{gate1:{status:'passed'}}}, run, []), true);
+  const locked = {...combined, locks:{visualPlanApproved:true}};
+  assert.equal(visualProductInputsCurrent(locked, run, [], {acceptApprovedLegacy:true}), true);
+  assert.equal(visualProductInputsCurrent(locked, run, []), false);
+  assert.equal(visualProductInputsCurrent({...combined, roleChain:{enabled:true, confirmationModel:'gate-summary-only'}}, run, []), true);
+  console.log(JSON.stringify({ status: 'passed', checks: 15 }));
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -4,13 +4,15 @@ Student System 是 APEX Existing 轨道的真实接入实例；只有完全独�
 
 ## 真相源
 
-- 项目规则：`/Users/fredyw/code/student-system/AGENTS.md`
-- 产品：`/Users/fredyw/code/student-system/PRODUCT.md`
-- 设计：`/Users/fredyw/code/student-system/DESIGN.md`
-- 前端项目投影：`/Users/fredyw/code/student-system/docs/domains/frontend/design-capability-architecture.md`
-- 布局规范：`/Users/fredyw/code/student-system/docs/standards/frontend-layout-standardization.md`
-- 设计系统采用：`/Users/fredyw/code/student-system/docs/standards/design-system-adoption.md`
-- 运行记忆：`/Users/fredyw/code/student-system/docs/operations/agent-operational-memory.md`
+以下路径均相对于目标 Student System 项目根目录。
+
+- 项目规则：`AGENTS.md`
+- 产品：`PRODUCT.md`
+- 设计：`DESIGN.md`
+- 前端项目投影：`docs/domains/frontend/design-capability-architecture.md`
+- 布局规范：`docs/standards/frontend-layout-standardization.md`
+- 设计系统采用：`docs/standards/design-system-adoption.md`
+- 运行记忆：`docs/operations/agent-operational-memory.md`
 
 ## 运行时映射
 

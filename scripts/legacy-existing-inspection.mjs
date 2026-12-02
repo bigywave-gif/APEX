@@ -18,7 +18,7 @@ export function legacyExistingInspection(runDir, state, { allowedSourceChanges =
     };
     if (state.track !== 'existing' || state.roleChain?.confirmationModel !== 'two-confirmations' || state.gates?.gate1?.status !== 'passed' || !state.locks?.visualPlanApproved) throw new Error('no approved Existing visual plan');
     const oldReference = JSON.parse(fs.readFileSync(local(state.artifacts?.codeReference), 'utf8'));
-    if (oldReference.complete !== true || oldReference.importInspection === 'literal-relative-script-v5' || fs.realpathSync(oldReference.projectRoot) !== project || !Array.isArray(oldReference.files) || !oldReference.files.length) throw new Error('legacy source reference is invalid');
+    if (oldReference.complete !== true || oldReference.importInspection === 'literal-relative-script-v9' || fs.realpathSync(oldReference.projectRoot) !== project || !Array.isArray(oldReference.files) || !oldReference.files.length) throw new Error('legacy source reference is invalid');
     const approvalRefs = (state.gates.gate1.evidence || []).filter(ref => /^approvals\/visual-plan-[^/]+\.json$/.test(ref));
     if (approvalRefs.length !== 1) throw new Error('original visual approval is missing');
     const approval = JSON.parse(fs.readFileSync(local(approvalRefs[0]), 'utf8'));
@@ -35,6 +35,10 @@ export function legacyExistingInspection(runDir, state, { allowedSourceChanges =
     if (!Array.isArray(oldReference.scope?.routes) || !Array.isArray(oldReference.scope?.entrypoints) || JSON.stringify(normalized(oldReference.scope.routes)) !== JSON.stringify(normalized(inspection.scope.routes)) || JSON.stringify(normalized(oldReference.scope.entrypoints)) !== JSON.stringify(normalized(inspection.scope.entrypoints))) throw new Error('supplemental inspection does not cover the approved baseline scope');
     const observed = new Map(inspection.sourceObservations.map(item => [item.path, item.sha256]));
     if (observed.size !== inspection.sourceObservations.length || oldReference.files.some(item => observed.get(item.path) !== item.sha256 || hash(fs.readFileSync(local(item.copyPath))) !== item.sha256)) throw new Error('supplemental inspection does not match the original immutable reference');
+    const frozenPaths = new Set(oldReference.files.map(item => item.path));
+    if (frozenPaths.size !== oldReference.files.length) throw new Error('original immutable reference contains duplicate paths');
+    const extra = [...observed.keys()].filter(item => !frozenPaths.has(item));
+    if (extra.length) return { ready: false, reasonCode: 'dependency-outside-approved-snapshot', reason: `supplemental inspection discovered ${extra.length} source file(s) outside the approved immutable reference`, additionalSourceCount: extra.length };
     return { ready: true, inspection: inspectionRef, inspectionSha256: hash(fs.readFileSync(local(inspectionRef))), approval: approvalRefs[0] };
   } catch (error) { return { ready: false, reason: error.message }; }
 }
@@ -54,7 +58,7 @@ export function legacyExistingSnapshotInputs(runDir, state) {
     };
     if (state.track !== 'existing' || state.roleChain?.confirmationModel !== 'two-confirmations' || state.gates?.gate2?.status !== 'passed' || !state.locks?.implementationAllowed || !state.locks?.visualPlanApproved) throw new Error('no approved Gate 2 Existing run');
     const referenceRef = state.artifacts?.codeReference, referenceFile = local(referenceRef), reference = JSON.parse(fs.readFileSync(referenceFile));
-    if (reference.complete !== true || reference.importInspection === 'literal-relative-script-v5' || fs.realpathSync(reference.projectRoot) !== project || !Array.isArray(reference.files) || !reference.files.length || reference.files.length > 20000 || !Array.isArray(reference.scope?.routes) || !reference.scope.routes.length || !Array.isArray(reference.scope?.entrypoints) || !reference.scope.entrypoints.length) throw new Error('legacy source reference is invalid');
+    if (reference.complete !== true || reference.importInspection === 'literal-relative-script-v9' || fs.realpathSync(reference.projectRoot) !== project || !Array.isArray(reference.files) || !reference.files.length || reference.files.length > 20000 || !Array.isArray(reference.scope?.routes) || !reference.scope.routes.length || !Array.isArray(reference.scope?.entrypoints) || !reference.scope.entrypoints.length) throw new Error('legacy source reference is invalid');
     const scopeRef = state.artifacts?.changeScope, mapRef = state.artifacts?.implementationMap, scopeBytes = fs.readFileSync(local(scopeRef)), mapBytes = fs.readFileSync(local(mapRef)), scope = JSON.parse(scopeBytes), map = JSON.parse(mapBytes);
     if (map.scopeControl?.changeScopeHash !== hash(scopeBytes) || map.scopeControl?.implementationPolicy !== 'deny-outside-change-closure' || !Array.isArray(scope.affected?.runtimeTargets) || !Array.isArray(map.entries)) throw new Error('approved implementation scope is invalid');
     const targets = new Set(scope.affected.runtimeTargets);

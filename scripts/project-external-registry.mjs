@@ -63,8 +63,50 @@ function previousRunIntents(layout, includeCurrent = false) {
 function openRegistry(layout) {
   if (lstatIfExists(layout.database)?.isSymbolicLink()) throw new Error('project external-submission registry must not be a symlink');
   const db = new DatabaseSync(layout.database);
-  db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS submissions (intent_id TEXT PRIMARY KEY, run_dir TEXT NOT NULL, provider TEXT NOT NULL, operation TEXT NOT NULL, image_hash TEXT NOT NULL, prompt_hash TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+  db.exec("PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS submissions (intent_id TEXT PRIMARY KEY, run_dir TEXT NOT NULL, provider TEXT NOT NULL, operation TEXT NOT NULL, image_hash TEXT NOT NULL, prompt_hash TEXT NOT NULL, project_id TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS reconciliation_events (id INTEGER PRIMARY KEY, intent_id TEXT NOT NULL, run_dir TEXT NOT NULL, previous_status TEXT NOT NULL, reconciled_status TEXT NOT NULL, ledger_event_id INTEGER NOT NULL, created_at TEXT NOT NULL)");
   return db;
+}
+// A projection may lag its Run ledger after a crash. Only advance from an
+// exact, committed intent + observation; missing/orphan evidence never releases
+// a reservation. Never let an older writer move a terminal status backward.
+function committedObservation(layout, row) {
+  const owner = path.resolve(row.runDir || '');
+  if (path.dirname(owner) !== layout.runs || !fs.existsSync(owner) || fs.realpathSync(owner) !== owner) return null;
+  const ledger = path.join(owner, 'run-ledger.sqlite'), stat = lstatIfExists(ledger);
+  if (!stat || stat.isSymbolicLink() || !stat.isFile()) return null;
+  const db = new DatabaseSync(ledger, { readOnly: true });
+  try {
+    db.exec('PRAGMA busy_timeout=5000');
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").get()) return null;
+    const events = db.prepare("SELECT id,event_type,payload_json FROM events WHERE event_type IN ('external-submission-intent','external-submission-observation') ORDER BY id").all();
+    let intent = null, observation = null;
+    for (const event of events) {
+      let value; try { value = JSON.parse(event.payload_json); } catch { throw new Error('cannot verify Run external-submission evidence'); }
+      if (value?.intentId !== row.intentId) continue;
+      if (event.event_type === 'external-submission-intent') { if (intent) throw new Error('duplicate external submission intent evidence'); intent = value; }
+      else if (intent) observation = { ...value, eventId: event.id };
+    }
+    if (!intent || !observation || intent.provider !== row.provider || (intent.operation === 'upload' ? 'upload' : 'generation') !== row.operation || intent.imageHash !== row.imageHash || intent.promptHash !== row.promptHash || projectId(intent.projectId) !== projectId(row.projectId)) return null;
+    return observation;
+  } finally { db.close(); }
+}
+function advanceObservation(db, layout, row, observation) {
+  const graph = row.operation === 'upload'
+    ? { 'submission-uncertain': ['uploaded', 'consumed', 'not-submitted'], uploaded: ['consumed'], consumed: [], 'not-submitted': [] }
+    : { 'submission-uncertain': ['submitted', 'ready', 'not-submitted'], submitted: ['ready'], ready: [], 'not-submitted': [] };
+  if (!Object.hasOwn(graph, row.status) || !Object.hasOwn(graph, observation.status)) throw new Error('unknown external submission projection status');
+  if (row.status === observation.status || graph[observation.status].includes(row.status)) return false;
+  if (!graph[row.status].includes(observation.status)) throw new Error('external submission projection conflicts with committed Run evidence');
+  const at = new Date().toISOString();
+  db.prepare('UPDATE submissions SET status=?, updated_at=? WHERE intent_id=? AND run_dir=?').run(observation.status, at, row.intentId, row.runDir);
+  db.prepare('INSERT INTO reconciliation_events (intent_id,run_dir,previous_status,reconciled_status,ledger_event_id,created_at) VALUES (?,?,?,?,?,?)').run(row.intentId, row.runDir, row.status, observation.status, observation.eventId, at);
+  return true;
+}
+function reconcileCommittedReservations(db, layout, rows) {
+  for (const row of rows) {
+    const observation = committedObservation(layout, row);
+    if (observation) advanceObservation(db, layout, row, observation);
+  }
 }
 export function inspectProjectExternalIntents(runDir) {
   const layout = projectLayout(runDir);
@@ -90,7 +132,9 @@ export function reserveProjectExternalIntent(runDir, intent) {
   const db = openRegistry(layout), now = new Date().toISOString();
   try {
     db.exec('BEGIN IMMEDIATE');
-    const rows = db.prepare("SELECT intent_id AS intentId, run_dir AS runDir, provider, operation, image_hash AS imageHash, prompt_hash AS promptHash, project_id AS projectId, status FROM submissions WHERE status NOT IN ('ready','consumed','not-submitted')").all();
+    let rows = db.prepare("SELECT intent_id AS intentId, run_dir AS runDir, provider, operation, image_hash AS imageHash, prompt_hash AS promptHash, project_id AS projectId, status FROM submissions WHERE status NOT IN ('ready','consumed','not-submitted')").all();
+    reconcileCommittedReservations(db, layout, rows.filter(item => item.runDir === layout.runDir || conflicts(item, intent)));
+    rows = db.prepare("SELECT intent_id AS intentId, run_dir AS runDir, provider, operation, image_hash AS imageHash, prompt_hash AS promptHash, project_id AS projectId, status FROM submissions WHERE status NOT IN ('ready','consumed','not-submitted')").all();
     const ownUpload = item => intent.operation !== 'upload' && item.runDir === layout.runDir && item.intentId === intent.uploadIntentId && item.operation === 'upload' && item.status === 'uploaded';
     if (rows.some(item => item.runDir === layout.runDir && !ownUpload(item))) throw new Error('an unresolved external submission already exists in this Run');
     const conflict = rows.find(item => !ownUpload(item) && conflicts(item, intent)) || previousRunIntents(layout).find(item => conflicts(item, intent));
@@ -108,6 +152,16 @@ export function releaseUnsubmittedProjectIntent(runDir, intentId) {
 export function updateProjectExternalObservation(runDir, observation) {
   const layout = projectLayout(runDir); if (!layout) return;
   const db = openRegistry(layout);
-  try { db.prepare('UPDATE submissions SET status=?, updated_at=? WHERE intent_id=? AND run_dir=?').run(observation.status, new Date().toISOString(), observation.intentId, layout.runDir); }
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    const row = db.prepare('SELECT intent_id AS intentId, run_dir AS runDir, provider, operation, image_hash AS imageHash, prompt_hash AS promptHash, project_id AS projectId, status FROM submissions WHERE intent_id=? AND run_dir=?').get(observation.intentId, layout.runDir);
+    // Legacy Run intents may have no project registry row; do not invent one.
+    if (row) {
+      const committed = committedObservation(layout, row);
+      if (!committed) throw new Error('external submission projection lacks matching committed Run evidence');
+      advanceObservation(db, layout, row, committed);
+    }
+    db.exec('COMMIT');
+  } catch (error) { try { db.exec('ROLLBACK'); } catch {} throw error; }
   finally { db.close(); }
 }

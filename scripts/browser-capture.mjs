@@ -3,6 +3,7 @@ import { canonicalApexRoot, playwrightBridge as pwcli, npmCacheRoot as npxCacheR
 import fs from 'node:fs';
 import { interactionSource, journeyCode, demoScreenResourceCode } from './interactive-demo.mjs';
 import { boundMainViewportCode, validBoundMainViewport } from './viewport-main-evidence.mjs';
+import { stateObservationDiagnostic } from './state-observation-diagnostic.mjs';
 import { validateFormalJourneys, formalJourneyCode, formalAuthenticationCode } from './formal-interaction.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,9 +11,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { newlyAvailableResources } from './existing-resource-freshness.mjs';
+import { declaredRuntimeWatch, declaredRuntimeWatchCurrent, snapshotDeclaredRuntimeEntry, declaredRuntimeSnapshotValid } from './existing-runtime-watch.mjs';
 import { currentResourceReview } from './existing-resource-freshness.mjs';
-import { eligibleResourceKinds, resourceImageProbeCode, resourceVerificationBinding } from './existing-resource-runtime.mjs';
+import { eligibleResourceCoverage, resourceImageProbeCode, resourceVerificationBinding } from './existing-resource-runtime.mjs';
 import { archiveArtifacts } from './run-ledger.mjs';
+import { runtimeResourceObservationCode } from './existing-runtime-resource-observation.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function die(message) { console.error(`Browser capture failed: ${message}`); process.exit(1); }
@@ -95,24 +99,39 @@ try { requireRouterAction(runDir, ['verify', 'collect_existing_baseline', 'gener
 const captureAction = process.env.APEX_ROUTER_ACTION;
 const legacyRecapture = captureAction === 'recapture_legacy_demo';
 const tokenId = path.basename(process.env.APEX_ROUTER_AUTHORIZATION_REF || '', '.json');
+let runtimeObservation = false;
+if (captureAction === 'collect_existing_baseline') {
+  try {
+    const receipt = read(path.join(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || ''));
+    const validReceipt = receipt.status === 'running' && receipt.action === captureAction && receipt.authorizationRef === process.env.APEX_ROUTER_AUTHORIZATION_REF && /^[a-f0-9-]{36}$/.test(tokenId) && process.env.APEX_ROUTER_OPERATION_RECEIPT === path.join('operations', `${tokenId}.json`);
+    if (!validReceipt || !['browser-capture.mjs', 'existing-runtime-observe.mjs'].includes(receipt.script)) die('Existing capture requires its controlled running operation');
+    runtimeObservation = receipt.script === 'existing-runtime-observe.mjs';
+    if (!runtimeObservation && read(path.join(runDir, 'state.json')).locks?.visualPlanApproved) die('approved Existing browser evidence cannot be overwritten; use a controlled supplemental observation');
+  } catch { die('Existing capture operation receipt or run state is unavailable'); }
+}
 if (legacyRecapture) {
   try {
     const receipt = read(path.join(runDir, process.env.APEX_ROUTER_OPERATION_RECEIPT || ''));
     if (!/^[a-f0-9-]{36}$/.test(tokenId) || process.env.APEX_ROUTER_OPERATION_RECEIPT !== path.join('operations', `${tokenId}.json`) || receipt.status !== 'running' || receipt.action !== captureAction || receipt.script !== 'legacy-demo-recapture-run.mjs' || receipt.authorizationRef !== process.env.APEX_ROUTER_AUTHORIZATION_REF) die('legacy recapture requires its controlled running operation');
   } catch { die('legacy recapture operation receipt is unavailable'); }
 }
-const evidenceKind = legacyRecapture ? 'legacy-demo-recapture' : captureAction === 'collect_existing_baseline' ? 'existing' : 'runtime';
-const evidenceFile = legacyRecapture ? path.join(runDir, 'evidence', evidenceKind, tokenId, 'capture.json') : path.join(runDir, 'evidence', `${evidenceKind}-browser-capture.json`);
+const evidenceKind = legacyRecapture ? 'legacy-demo-recapture' : runtimeObservation ? 'existing-runtime-observation' : captureAction === 'collect_existing_baseline' ? 'existing' : 'runtime';
+const evidenceFile = legacyRecapture || runtimeObservation ? path.join(runDir, 'evidence', evidenceKind, tokenId, 'capture.json') : path.join(runDir, 'evidence', `${evidenceKind}-browser-capture.json`);
 // Existing browser evidence must identify the exact frozen source snapshot it
 // was captured for.  Without this binding a changed code reference could be
 // paired with an earlier screenshot/DOM capture and appear internally valid.
 const existingSourceSnapshot = (() => {
-  if (evidenceKind !== 'existing') return null;
+  if (!['existing', 'existing-runtime-observation'].includes(evidenceKind)) return null;
   const referencePath = path.join(runDir, 'code-reference.json');
   const skeletonPath = path.join(runDir, 'page-skeleton.json');
   if (!fs.existsSync(referencePath) || !fs.existsSync(skeletonPath)) die('Existing browser capture requires the current code reference and page skeleton');
   const reference = read(referencePath), skeleton = read(skeletonPath);
   if (reference.complete !== true || !reference.sourceTreeHash || skeleton.sourceTreeHash !== reference.sourceTreeHash || !skeleton.skeletonHash) die('Existing browser capture requires a mutually bound code reference and page skeleton');
+  const declaredWatch = declaredRuntimeWatch(process.env.APEX_ROUTER_PROJECT_ROOT, reference);
+  if (process.env.APEX_ROUTER_EXISTING_RUNTIME_WATCH_SHA256 !== sha(Buffer.from(JSON.stringify(declaredWatch)))) die('declared runtime entry changed after action authorization');
+  let runtimeSourceSnapshot;
+  try { runtimeSourceSnapshot = snapshotDeclaredRuntimeEntry(runDir, process.env.APEX_ROUTER_PROJECT_ROOT, declaredWatch); }
+  catch (error) { die(error.message); }
   const newResources = newlyAvailableResources(reference, process.env.APEX_ROUTER_PROJECT_ROOT);
   if (newResources.length) die(`project code changed after complete reference capture: previously unavailable resource ${newResources[0]}`);
   return {
@@ -121,13 +140,18 @@ const existingSourceSnapshot = (() => {
     sourceTreeHash: reference.sourceTreeHash,
     pageSkeleton: 'page-skeleton.json',
     pageSkeletonSha256: sha(fs.readFileSync(skeletonPath)),
-    pageSkeletonHash: skeleton.skeletonHash
+    pageSkeletonHash: skeleton.skeletonHash,
+    ...(reference.unresolvedResources?.length ? { runtimeWatch: declaredWatch, runtimeSourceSnapshotProtocol: '1.0', runtimeSourceSnapshot } : {})
   };
 })();
 if (!Array.isArray(spec.screens) || !spec.screens.length) die('browser spec requires non-empty screens');
 const screenIds = new Set();
 for (const screen of spec.screens) {
   if (!/^[A-Za-z0-9_-]+$/.test(screen?.id || '') || screenIds.has(screen.id) || !Number.isInteger(screen.width) || screen.width < 1 || !Number.isInteger(screen.height) || screen.height < 1) die('each screen requires a unique safe id and positive integer dimensions');
+  if (screen.stateAssertion !== undefined) {
+    const assertion = screen.stateAssertion;
+    if (captureAction !== 'verify' || !['loading', 'empty', 'error', 'permission-denied'].includes(assertion?.name) || typeof assertion.selector !== 'string' || !assertion.selector.trim() || assertion.selector.length > 512 || typeof assertion.textIncludes !== 'string' || !assertion.textIncludes.trim() || assertion.textIncludes.length > 512) die('stateAssertion requires a formal non-default state, selector and expected visible text');
+  }
   routeUrl(baseUrl, screen.route);
   screenIds.add(screen.id);
 }
@@ -138,24 +162,30 @@ if (spec.resourceChecks !== undefined) {
   let review; try { review = currentResourceReview(runDir, state); resourceReviewBinding = resourceVerificationBinding(runDir, state); } catch (error) { die(error.message); }
   if (review.status !== 'unverified') die('resourceChecks require current in-scope unresolved resources');
   const reference = read(path.join(runDir, state.artifacts.codeReference));
-  const eligible = eligibleResourceKinds(reference);
+  const eligible = eligibleResourceCoverage(reference);
   const pending = new Set(review.pending.map(item => JSON.stringify([item.source, item.reference]))), covered = new Set(), pairs = new Set(), screens = new Set(spec.screens.map(item => item.id));
   if (screens.size !== spec.screens.length) die('resourceChecks require unique screen IDs');
-  if (pending.size * screens.size > 1000) die('resource screen coverage exceeds the bounded verification limit');
+  if ([...pending].some(key => !eligible.has(key))) die('resourceChecks require supported contexts for every in-scope resource');
+  if ([...pending].reduce((total, key) => total + eligible.get(key).length, 0) * screens.size > 1000) die('resource screen coverage exceeds the bounded verification limit');
+  const selectKind = (key, requested) => {
+    const kinds = eligible.get(key) || [];
+    return requested === undefined && kinds.length === 1 ? kinds[0] : kinds.includes(requested) ? requested : null;
+  };
   resourceChecks = spec.resourceChecks.map(item => {
     const key = JSON.stringify([item?.source, item?.reference]);
-    if (!pending.has(key) || !eligible.has(key) || !screens.has(item.screenId) || typeof item.selector !== 'string' || !item.selector.trim() || typeof item.reference !== 'string' || !item.reference.startsWith('/') || item.reference.startsWith('//')) die('resourceChecks require a supported in-scope resource, a current screen, a selector and a same-origin root path');
-    const pair = JSON.stringify([key, item.screenId]); if (pairs.has(pair)) die('resource screen coverage contains a duplicate decision'); pairs.add(pair);
-    covered.add(key); return { source: item.source, reference: item.reference, screenId: item.screenId, selector: item.selector, kind: eligible.get(key) };
+    const kind = selectKind(key, item?.kind);
+    if (!pending.has(key) || !kind || !screens.has(item.screenId) || typeof item.selector !== 'string' || !item.selector.trim() || typeof item.reference !== 'string' || !item.reference.startsWith('/') || item.reference.startsWith('//')) die('resourceChecks require a supported in-scope resource, a current screen, a selector and a same-origin root path');
+    const target = JSON.stringify([key, kind]), pair = JSON.stringify([key, kind, item.screenId]); if (pairs.has(pair)) die('resource screen coverage contains a duplicate decision'); pairs.add(pair);
+    covered.add(target); return { source: item.source, reference: item.reference, screenId: item.screenId, selector: item.selector, kind };
   });
   if (spec.resourceExemptions !== undefined && !Array.isArray(spec.resourceExemptions)) die('resourceExemptions must be an array');
   resourceExemptions = (spec.resourceExemptions || []).map(item => {
-    const key = JSON.stringify([item?.source, item?.reference]), pair = JSON.stringify([key, item?.screenId]);
-    if (!pending.has(key) || !screens.has(item?.screenId) || pairs.has(pair) || typeof item.selector !== 'string' || !item.selector.trim() || typeof item.rationale !== 'string' || item.rationale.trim().length < 12) die('resourceExemptions require a unique in-scope resource, current screen, selector and concrete applicability rationale');
-    pairs.add(pair); return { source: item.source, reference: item.reference, screenId: item.screenId, selector: item.selector, rationale: item.rationale.trim(), resourceKind: eligible.get(key), kind: 'not-applicable' };
+    const key = JSON.stringify([item?.source, item?.reference]), kind = selectKind(key, item?.resourceKind), pair = JSON.stringify([key, kind, item?.screenId]);
+    if (!pending.has(key) || !kind || !screens.has(item?.screenId) || pairs.has(pair) || typeof item.selector !== 'string' || !item.selector.trim() || typeof item.rationale !== 'string' || item.rationale.trim().length < 12) die('resourceExemptions require a unique in-scope resource, current screen, selector and concrete applicability rationale');
+    pairs.add(pair); return { source: item.source, reference: item.reference, screenId: item.screenId, selector: item.selector, rationale: item.rationale.trim(), resourceKind: kind, kind: 'not-applicable' };
   });
-  if ([...pending].some(key => !covered.has(key))) die('resourceChecks must cover every in-scope unresolved resource');
-  if ([...pending].some(key => [...screens].some(screenId => !pairs.has(JSON.stringify([key, screenId]))))) die('resource screen coverage must verify or explain non-applicability on every captured screen');
+  if ([...pending].some(key => eligible.get(key).some(kind => !covered.has(JSON.stringify([key, kind]))))) die('resourceChecks must cover every in-scope unresolved resource context');
+  if ([...pending].some(key => eligible.get(key).some(kind => [...screens].some(screenId => !pairs.has(JSON.stringify([key, kind, screenId])))))) die('resource screen coverage must verify or explain non-applicability on every captured screen');
 } else if (spec.resourceExemptions !== undefined) {
   die('resourceExemptions require resourceChecks');
 }
@@ -176,9 +206,17 @@ const requiredSourceSelectionIds = [...new Set([...(spec.requiredSourceSelection
 if (!Array.isArray(requiredSourceSelectionIds) || requiredSourceSelectionIds.some(item => typeof item !== 'string' || !item)) die('requiredSourceSelectionIds must be an array of concrete visual-plan selection IDs');
 const requiredSourceFiles = spec.requiredSourceFiles || [];
 if (!Array.isArray(requiredSourceFiles) || requiredSourceFiles.some(item => !item?.selectionId || !item?.path || !/^sha256:[a-f0-9]{64}$/.test(item.sha256 || ''))) die('requiredSourceFiles must contain concrete selectionId, path, and sha256 values');
-const artifactDir = legacyRecapture ? path.join(path.dirname(evidenceFile), 'browser') : path.join(runDir, 'evidence', captureAction === 'generate_visual' ? 'demo' : evidenceKind, 'browser'); fs.mkdirSync(artifactDir, { recursive: true });
+const artifactDir = legacyRecapture || runtimeObservation ? path.join(path.dirname(evidenceFile), 'browser') : evidenceKind === 'existing' ? path.join(runDir, 'evidence', 'existing', 'browser', tokenId) : path.join(runDir, 'evidence', captureAction === 'generate_visual' ? 'demo' : evidenceKind, 'browser'); fs.mkdirSync(artifactDir, { recursive: true });
 const captured = [];
 const motionSamples = [];
+const runtimeObservationResourceScope = (() => {
+  if (!runtimeObservation) return null;
+  const reference = read(path.join(runDir, 'code-reference.json'));
+  const all = [...new Set((reference.unresolvedResources || []).map(item => item.reference))];
+  const supported = all.filter(value => typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\'));
+  return { references: supported.slice(0, 200), unresolvedCount: all.length, unsupportedCount: all.length - supported.length, truncatedCount: Math.max(0, supported.length - 200), limitation: 'browser timing only; does not prove bytes, execution, source identity or unobserved states' };
+})();
+const runtimeObservationResources = runtimeObservationResourceScope?.references || [];
 for (const screen of spec.screens) {
   const session = `apex-${crypto.createHash('sha1').update(`${runDir}:${screen.id}`).digest('hex').slice(0, 12)}`;
   const before = new Set(images(artifactDir)); const url = routeUrl(baseUrl, screen.route);
@@ -192,6 +230,10 @@ for (const screen of spec.screens) {
   const resourceObservation = screenResourceProbe?.ok ? resultValueFrom(screenResourceProbe.output) : null;
   const screenResourcesMatch = !demoSource || (resourceObservation?.status === 'passed' && resourceObservation.url === url && Array.isArray(resourceObservation.failedResources) && !resourceObservation.failedResources.length && Array.isArray(resourceObservation.blockedRequests) && !resourceObservation.blockedRequests.length);
   const snapshot = resize.ok && screenResourcesMatch ? call(session, artifactDir, ['snapshot'], runDir) : { ok: false, output: resize.ok ? 'Demo screen resource observation failed' : 'resize failed' };
+  const assertion = screen.stateAssertion;
+  const stateProbe = snapshot.ok && assertion ? call(session, artifactDir, ['run-code', `async (page) => { const a=${JSON.stringify(assertion)}; const nodes=page.locator(a.selector); const count=await nodes.count(); const visible=count===1 && await nodes.first().isVisible(); const box=visible ? await nodes.first().boundingBox() : null; const viewport=page.viewportSize(); const inViewport=!!(box && viewport && box.width>0 && box.height>0 && box.x<viewport.width && box.y<viewport.height && box.x+box.width>0 && box.y+box.height>0); const opaque=visible ? await nodes.first().evaluate(el=>{for(let n=el;n;n=n.parentElement)if(Number(getComputedStyle(n).opacity)===0)return false;return true}) : false; const text=visible ? await nodes.first().innerText() : ''; return JSON.stringify({name:a.name,selector:a.selector,textIncludes:a.textIncludes,count,visible,inViewport,opaque,matched:visible && text.includes(a.textIncludes)}); }`], runDir, 2000000) : null;
+  const stateObservation = stateProbe?.ok ? resultValueFrom(stateProbe.output) : null;
+  const stateObservationStatus = stateObservationDiagnostic(assertion, snapshot.ok, stateProbe, stateObservation);
   const shot = snapshot.ok ? call(session, artifactDir, ['screenshot'], runDir) : { ok: false, output: 'snapshot failed' };
   const dom = snapshot.ok ? call(session, artifactDir, ['run-code', 'async (page) => JSON.stringify({ html: await page.content(), url: page.url(), viewport: await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight })), layoutMetrics: await page.evaluate(() => ({ documentScrollWidth: document.documentElement.scrollWidth, documentClientWidth: document.documentElement.clientWidth })), sourceAttributes: await page.evaluate(() => Object.fromEntries(["data-apex-source-selection", "data-apex-source", "data-apex-source-file"].map(name => [name, Array.from(document.querySelectorAll("[" + name + "]"), node => node.getAttribute(name))]))) })'], runDir, 2000000) : { ok: false, output: 'snapshot failed' };
   const sourceBindingProbe = snapshot.ok && requiredSourceBindings.length
@@ -200,6 +242,8 @@ for (const screen of spec.screens) {
   const screenResourceChecks = [...resourceChecks, ...resourceExemptions].filter(item => item.screenId === screen.id);
   const resourceProbe = snapshot.ok && screenResourceChecks.length ? call(session, artifactDir, ['run-code', resourceImageProbeCode(screenResourceChecks)], runDir, 2000000) : { ok: true, output: 'not-required' };
   const resourceObservations = screenResourceChecks.length ? resultValueFrom(resourceProbe.output) : [];
+  const runtimeResourceProbe = runtimeObservation && snapshot.ok && runtimeObservationResources.length ? call(session, artifactDir, ['run-code', runtimeResourceObservationCode(runtimeObservationResources)], runDir, 2000000) : null;
+  const runtimeResourceObservations = runtimeResourceProbe?.ok ? resultValueFrom(runtimeResourceProbe.output) : [];
   const resourceMatches = Array.isArray(resourceObservations) && resourceObservations.length === screenResourceChecks.length && resourceObservations.every((item, index) => item.status === (item.kind === 'not-applicable' ? 'not-rendered' : 'passed') && ['source', 'reference', 'screenId', 'selector', 'kind', 'resourceKind', 'rationale'].every(key => item[key] === screenResourceChecks[index][key]));
   const consoleLog = snapshot.ok ? call(session, artifactDir, ['console', 'error'], runDir) : { ok: false, output: 'snapshot failed' };
   const created = images(artifactDir).filter(file => !before.has(file)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
@@ -272,7 +316,7 @@ for (const screen of spec.screens) {
     const screenshot = images(artifactDir).filter(file => !beforeSample.has(file)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)[0];
     motionSamples.push({ id: sample.id, screenId: screen.id, timestampMs: sample.timestampMs, screenshot: screenshot ? path.relative(runDir, screenshot) : null, frameSha256: screenshot ? fileHash(screenshot) : null, status: sampleShot.ok && Boolean(screenshot) ? 'captured' : 'failed', logs: { wait: wait.output, screenshot: sampleShot.output } }); elapsedMs = sample.timestampMs;
   }
-  captured.push({ id: screen.id, route: screen.route, url: actualUrl, viewport: actualViewport ? String(actualViewport.width) + 'x' + String(actualViewport.height) : null, layoutMetrics: browserView?.layoutMetrics || null, ...(captureAction === 'verify' && requiredSourceBindings.length ? { sourceMainViewport: sourceProbe?.mainViewport || null } : {}), ...(demoSource ? { controlInventory, resourceObservation } : {}), screenshot: created ? path.relative(runDir, created) : null, screenshotSha256: created ? fileHash(created) : null, domHtml: domFile ? path.relative(runDir, domFile) : null, domSha256: domFile ? fileHash(domFile) : null, sourceSelections, sourceMarkers, sourceBindings: formalBindingEvidence, sourceFiles, ...(screenResourceChecks.length ? { resourceChecks: (resourceObservations || []).filter(item => item.kind !== 'not-applicable'), resourceExemptions: (resourceObservations || []).filter(item => item.kind === 'not-applicable') } : {}), status: shot.ok && Boolean(created) && Boolean(domFile) && Boolean(actualUrl) && viewportMatches && authenticated && sourceSelectionMatches && sourceBindingMatches && sourceFileMatches && controlInventoryMatches && resourceProbe.ok && resourceMatches && screenResourcesMatch ? 'captured' : 'failed', approved: false, runner: open.runner, logs: { open: open.output, authentication: authentication ? (authenticated ? 'authenticated' : 'authentication failed') : 'not-required', resize: resize.output, snapshot: snapshot.output, screenshot: shot.output, dom: dom.ok ? 'captured' : dom.output, viewport: viewportMatches ? 'matched' : `expected ${screen.width}x${screen.height}, observed ${actualViewport?.width || '?'}x${actualViewport?.height || '?'}`, finalUrl: actualUrl || 'missing or different from requested route', controlInventory: controlInventoryMatches ? 'matched' : 'missing or different URL/viewport', resourceChecks: resourceMatches ? 'matched-or-not-requested' : 'resource observation or non-applicability check failed', sourceSelections: sourceSelectionMatches ? 'matched' : `missing: ${requiredSourceSelectionIds.filter(id => !sourceSelections.includes(id)).join(', ')}`, sourceBindings: sourceBindingMatches ? 'matched' : `missing selector-bound markers: ${formalBindingEvidence.filter(binding => !binding.rendered).map(binding => `${binding.selector}=${binding.sourceMarker}`).join(', ')}`, sourceBindingProbe: sourceBindingProbe.ok ? 'captured' : sourceBindingProbe.output, sourceFiles: sourceFileMatches ? 'matched' : `missing exact rendered source files`, console: consoleLog.output } });
+  captured.push({ id: screen.id, route: screen.route, url: actualUrl, ...(assertion ? { stateAssertion: assertion, stateObservation, stateObservationStatus } : {}), viewport: actualViewport ? String(actualViewport.width) + 'x' + String(actualViewport.height) : null, layoutMetrics: browserView?.layoutMetrics || null, ...(runtimeObservation ? { runtimeResourceObservations: Array.isArray(runtimeResourceObservations) ? runtimeResourceObservations : [], runtimeResourceObservationStatus: !runtimeObservationResources.length ? 'not-applicable' : runtimeResourceProbe?.ok && Array.isArray(runtimeResourceObservations) && runtimeResourceObservations.length === runtimeObservationResources.length ? 'observed' : 'unverified' } : {}), ...(captureAction === 'verify' && requiredSourceBindings.length ? { sourceMainViewport: sourceProbe?.mainViewport || null } : {}), ...(demoSource ? { controlInventory, resourceObservation } : {}), screenshot: created ? path.relative(runDir, created) : null, screenshotSha256: created ? fileHash(created) : null, domHtml: domFile ? path.relative(runDir, domFile) : null, domSha256: domFile ? fileHash(domFile) : null, sourceSelections, sourceMarkers, sourceBindings: formalBindingEvidence, sourceFiles, ...(screenResourceChecks.length ? { resourceChecks: (resourceObservations || []).filter(item => item.kind !== 'not-applicable'), resourceExemptions: (resourceObservations || []).filter(item => item.kind === 'not-applicable') } : {}), status: (!assertion || stateObservationStatus === 'matched') && shot.ok && Boolean(created) && Boolean(domFile) && Boolean(actualUrl) && viewportMatches && authenticated && sourceSelectionMatches && sourceBindingMatches && sourceFileMatches && controlInventoryMatches && resourceProbe.ok && resourceMatches && screenResourcesMatch ? 'captured' : 'failed', approved: false, runner: open.runner, logs: { open: open.output, authentication: authentication ? (authenticated ? 'authenticated' : 'authentication failed') : 'not-required', resize: resize.output, snapshot: snapshot.output, screenshot: shot.output, dom: dom.ok ? 'captured' : dom.output, viewport: viewportMatches ? 'matched' : `expected ${screen.width}x${screen.height}, observed ${actualViewport?.width || '?'}x${actualViewport?.height || '?'}`, finalUrl: actualUrl || 'missing or different from requested route', controlInventory: controlInventoryMatches ? 'matched' : 'missing or different URL/viewport', resourceChecks: resourceMatches ? 'matched-or-not-requested' : 'resource observation or non-applicability check failed', sourceSelections: sourceSelectionMatches ? 'matched' : `missing: ${requiredSourceSelectionIds.filter(id => !sourceSelections.includes(id)).join(', ')}`, sourceBindings: sourceBindingMatches ? 'matched' : `missing selector-bound markers: ${formalBindingEvidence.filter(binding => !binding.rendered).map(binding => `${binding.selector}=${binding.sourceMarker}`).join(', ')}`, sourceBindingProbe: sourceBindingProbe.ok ? 'captured' : sourceBindingProbe.output, sourceFiles: sourceFileMatches ? 'matched' : `missing exact rendered source files`, console: consoleLog.output } });
   } finally {
     const close = call(session, artifactDir, ['close'], runDir);
     const entry = captured.length > priorCaptureCount ? captured[captured.length - 1] : null;
@@ -362,6 +406,16 @@ if (captureAction === 'verify' && spec.formalJourneys !== undefined) {
   } finally { call(session, artifactDir, ['close'], runDir); }
   formalInteractions = { status: journeys.length === spec.formalJourneys.length && journeys.every(item => item.status === 'passed' && item.screenshot && item.dom) ? 'passed' : 'failed', journeys };
 }
-const result = { interactiveDemo, formalInteractions, status: (!interactiveDemo || interactiveDemo.status === 'passed') && (!formalInteractions || formalInteractions.status === 'passed') && captured.every(item => item.status === 'captured') && motionSamples.every(item => item.status === 'captured') ? 'passed' : 'failed', kind: evidenceKind, ...(captureAction === 'verify' && requiredSourceBindings.length ? { sourceMainViewportProtocol: '1.0' } : {}), ...(existingSourceSnapshot ? { sourceSnapshot: existingSourceSnapshot } : {}), ...(resourceReviewBinding ? { resourceReviewBinding, resourceExemptions: captured.flatMap(item => item.resourceExemptions || []) } : {}), sourceSelectionIds: requiredSourceSelectionIds, sourceBindings: requiredSourceBindings, evidence: captured, motionSamples, capturedAt: new Date().toISOString(), note: 'Captured screenshots and motion samples are evidence only. Visual approval must be recorded against the frozen Stitch/design baseline.' };
-if (fs.existsSync(evidenceFile)) archiveArtifacts(runDir, [path.relative(runDir, evidenceFile)], 'browser-capture-superseded');
-write(evidenceFile, result); console.log(JSON.stringify({ evidence: evidenceFile, kind: evidenceKind, status: result.status, captured: captured.filter(item => item.status === 'captured').length, total: captured.length, ...(formalInteractions ? { interactionEvidence: formalInteractions.journeys.filter(item => item.evidence).map(item => path.resolve(runDir, item.evidence)) } : {}) })); if (result.status !== 'passed') process.exitCode = 2;
+const runtimeWatchCurrent = existingSourceSnapshot?.runtimeWatch ? declaredRuntimeWatchCurrent(process.env.APEX_ROUTER_PROJECT_ROOT, read(path.join(runDir, existingSourceSnapshot.codeReference)), existingSourceSnapshot.runtimeWatch) : { ready: true, status: 'not-required' };
+if (existingSourceSnapshot?.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, existingSourceSnapshot.runtimeWatch, existingSourceSnapshot.runtimeSourceSnapshot)) { runtimeWatchCurrent.ready = false; runtimeWatchCurrent.status = 'source-snapshot-changed'; }
+const result = { interactiveDemo, formalInteractions, status: runtimeWatchCurrent.ready && (!interactiveDemo || interactiveDemo.status === 'passed') && (!formalInteractions || formalInteractions.status === 'passed') && captured.every(item => item.status === 'captured') && motionSamples.every(item => item.status === 'captured') ? 'passed' : 'failed', kind: evidenceKind, ...(runtimeObservationResourceScope ? { runtimeResourceObservationScope: runtimeObservationResourceScope } : {}), ...(captureAction === 'verify' && requiredSourceBindings.length ? { sourceMainViewportProtocol: '1.0' } : {}), ...(existingSourceSnapshot ? { sourceSnapshot: existingSourceSnapshot } : {}), ...(resourceReviewBinding ? { resourceReviewBinding, resourceExemptions: captured.flatMap(item => item.resourceExemptions || []) } : {}), sourceSelectionIds: requiredSourceSelectionIds, sourceBindings: requiredSourceBindings, ...(existingSourceSnapshot?.runtimeWatch ? { runtimeWatchStatus: runtimeWatchCurrent } : {}), evidence: captured, motionSamples, capturedAt: new Date().toISOString(), note: 'Captured screenshots and motion samples are evidence only. Visual approval must be recorded against the frozen Stitch/design baseline.' };
+const publishCapture = () => {
+  if (evidenceKind === 'existing') {
+    const current = read(path.join(runDir, 'state.json'));
+    if (current.locks?.visualPlanApproved || current.artifacts?.codeReference !== existingSourceSnapshot.codeReference || fileHash(path.join(runDir, existingSourceSnapshot.codeReference)) !== existingSourceSnapshot.codeReferenceSha256 || current.artifacts?.pageSkeleton !== existingSourceSnapshot.pageSkeleton || fileHash(path.join(runDir, existingSourceSnapshot.pageSkeleton)) !== existingSourceSnapshot.pageSkeletonSha256 || !declaredRuntimeWatchCurrent(process.env.APEX_ROUTER_PROJECT_ROOT, read(path.join(runDir, existingSourceSnapshot.codeReference)), existingSourceSnapshot.runtimeWatch).ready || (existingSourceSnapshot.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, existingSourceSnapshot.runtimeWatch, existingSourceSnapshot.runtimeSourceSnapshot))) die('run state or source binding changed before Existing browser capture publication');
+  }
+  if (fs.existsSync(evidenceFile)) archiveArtifacts(runDir, [path.relative(runDir, evidenceFile)], 'browser-capture-superseded');
+  write(evidenceFile, result);
+};
+if (evidenceKind === 'existing') withBaselineApprovalLock(runDir, publishCapture); else publishCapture();
+console.log(JSON.stringify({ evidence: evidenceFile, kind: evidenceKind, status: result.status, captured: captured.filter(item => item.status === 'captured').length, total: captured.length, ...(formalInteractions ? { interactionEvidence: formalInteractions.journeys.filter(item => item.evidence).map(item => path.resolve(runDir, item.evidence)) } : {}) })); if (result.status !== 'passed') process.exitCode = 2;

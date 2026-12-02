@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { stateObservationDiagnostic as classify } from './state-observation-diagnostic.mjs';
+const assertion = { name: 'loading', selector: '#status', textIncludes: 'Loading' };
+const good = { ...assertion, count: 1, visible: true, inViewport: true, opaque: true, matched: true };
+assert.equal(classify(null, true, null, null), 'not-requested');
+assert.equal(classify(assertion, false, null, null), 'snapshot-unavailable');
+assert.equal(classify(assertion, true, { ok: false }, null), 'browser-observation-failed');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, name: 'error' }), 'invalid-observation');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, count: 2 }), 'selector-not-unique');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, visible: false }), 'element-not-visible');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, inViewport: false }), 'element-offscreen');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, opaque: false }), 'element-transparent');
+assert.equal(classify(assertion, true, { ok: true }, { ...good, matched: false }), 'text-mismatch');
+assert.equal(classify(assertion, true, { ok: true }, good), 'matched');
+console.log(JSON.stringify({ status: 'passed', coverage: 'state observation failure reasons and successful observation' }));

@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTasteSkill, loadTasteSkill, availableAgentSkills, loadAgentSkill, availableVisualSkills, supportedVisualSkillNames, availableStitchSkills, loadStitchSkill } from './required-visual-skill.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-taste-skill-'));
+const originalHome = process.env.HOME;
+process.env.HOME = root;
 try {
   assert.throws(() => resolveTasteSkill(root), /not installed/);
   const file = path.join(root, 'skills', 'taste-skill', 'SKILL.md');
@@ -53,7 +57,49 @@ try {
     assert.ok(loadAgentSkill('implementation', 'frontend-engineer', name, skill.sha256, root).content.length);
     assert.throws(() => loadAgentSkill('implementation', 'backend-architect', name, skill.sha256, root), /missing or changed/);
   }
+  const uxFile = path.join(root, 'skills', 'ui-ux-pro-max-skill', 'SKILL.md'); fs.mkdirSync(path.dirname(uxFile), { recursive: true });
+  fs.writeFileSync(uxFile, '# Local design guidance\nProject-specific instructions are not a searchable style database.\n');
+  const ux = availableVisualSkills(root).find(skill => skill.name === 'ui-ux-pro-max-skill');
+  assert.ok(ux); assert.match(ux.scope, /实际.*(?:来源|数据库)/, 'skill discovery must not promise an unverified style library');
+  const catalog = availableVisualSkills(root).find(skill => skill.name === 'ui-ux-pro-max-catalog');
+  assert.ok(catalog && catalog.path !== ux.path, 'the bundled catalog must coexist with the user-installed skill');
+  assert.match(loadAgentSkill('visual', 'ui-designer', catalog.name, catalog.sha256, root).content, /固定提交/);
+  fs.writeFileSync(uxFile, 'x'.repeat(1024 * 1024));
+  assert.ok(availableVisualSkills(root).some(skill => skill.name === 'ui-ux-pro-max-skill'), 'the documented size boundary must remain usable');
+  fs.writeFileSync(uxFile, 'x'.repeat(1024 * 1024 + 1));
+  assert.ok(!availableVisualSkills(root).some(skill => skill.name === 'ui-ux-pro-max-skill'), 'oversized curated visual skills must not be read or advertised');
+  fs.writeFileSync(path.join(root, 'skills', 'ponytail', 'SKILL.md'), 'x'.repeat(1024 * 1024 + 1));
+  assert.ok(!availableAgentSkills('implementation', 'frontend-engineer', root).some(skill => skill.name === 'ponytail'), 'oversized role skills must not be read or advertised');
+  fs.writeFileSync(stitchFile, 'x'.repeat(1024 * 1024 + 1));
+  assert.equal(availableStitchSkills(root).length, 0, 'oversized optional Stitch skills must not be advertised');
+  const changing = path.join(root, 'skills', 'google-design-md', 'SKILL.md'); fs.mkdirSync(path.dirname(changing), { recursive: true }); fs.writeFileSync(changing, '# Initial\n');
+  const originalRead = fs.readSync; let injected = false;
+  try {
+    fs.readSync = (...args) => { if (!injected) { injected = true; fs.appendFileSync(changing, 'changed'); } return originalRead(...args); };
+    assert.ok(!availableVisualSkills(root).some(skill => skill.name === 'google-design-md'), 'a skill changed during reading must not be advertised');
+  } finally { fs.readSync = originalRead; }
+  if (process.platform !== 'win32' && fs.constants.O_NONBLOCK) {
+    const fifoRoot = fs.mkdtempSync(path.join(root, 'fifo-'));
+    for (const name of ['google-design-md', 'ponytail', 'stitch-skill', 'taste-skill']) {
+      const file = path.join(fifoRoot, 'skills', name, 'SKILL.md'); fs.mkdirSync(path.dirname(file), { recursive: true });
+      assert.equal(spawnSync('mkfifo', [file]).status, 0);
+    }
+    const dynamicFile = path.join(fifoRoot, 'skills', 'dynamic-race', 'SKILL.md');
+    fs.mkdirSync(path.dirname(dynamicFile), { recursive: true }); fs.writeFileSync(dynamicFile, '---\nname: dynamic-race\ndescription: visual design\n---\n');
+    const moduleUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'required-visual-skill.mjs')).href;
+    const hostModuleUrl = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), 'host-skill-resolution.mjs')).href;
+    const source = `import fs from 'node:fs'; import {spawnSync} from 'node:child_process'; import {availableVisualSkills,availableAgentSkills,availableStitchSkills} from ${JSON.stringify(moduleUrl)};
+      import {readRegularHostSkill,resolveHostSkill} from ${JSON.stringify(hostModuleUrl)};
+      const root=${JSON.stringify(fifoRoot)}, target=${JSON.stringify(dynamicFile)}, stat=fs.statSync; let changed=false;
+      fs.statSync=(file,...args)=>{const result=stat(file,...args);if(file===target&&!changed){changed=true;fs.unlinkSync(target);if(spawnSync('mkfifo',[target]).status!==0)throw Error('mkfifo failed')}return result};
+      if(availableVisualSkills(root).some(s=>['google-design-md','dynamic-race'].includes(s.name))||availableAgentSkills('implementation','frontend-engineer',root).some(s=>s.name==='ponytail')||availableStitchSkills(root).length)process.exit(2);
+      if(!changed)process.exit(3);
+      if(resolveHostSkill({name:'taste-skill'},root,root)!==null)process.exit(4);
+      try{readRegularHostSkill(root+'/skills/taste-skill/SKILL.md');process.exit(5)}catch(error){if(!/not a regular file/.test(error.message))throw error}`;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', source], { timeout: 5000, encoding: 'utf8' });
+    assert.equal(child.status, 0, `non-regular skill files must not hang discovery: ${child.error || child.stderr}`);
+  }
   assert.throws(() => loadAgentSkill('gate1', 'backend-architect', 'research-intake', research.sha256, root), /missing or changed/);
   assert.throws(() => loadAgentSkill('implementation', 'frontend-engineer', 'ponytail', 'sha256:wrong', root), /missing or changed/);
   console.log(JSON.stringify({ status: 'passed', scope: 'skill discovery, role restrictions, content hashes and loading' }));
-} finally { fs.rmSync(root, { recursive: true, force: true }); }
+} finally { if (originalHome === undefined) delete process.env.HOME; else process.env.HOME = originalHome; fs.rmSync(root, { recursive: true, force: true }); }

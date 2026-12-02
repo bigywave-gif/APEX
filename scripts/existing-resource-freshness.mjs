@@ -2,6 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ledgerBoundOutput } from './verification-policy.mjs';
+import { nestedViteSourceCandidate } from './nested-vite-resource.mjs';
+import { markupAttribute, markupResourceTags } from './markup-resource-tags.mjs';
+
+export function accessibleStat(file) {
+  try { return fs.statSync(file); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
+}
+function accessibleFile(file) { return Boolean(accessibleStat(file)?.isFile()); }
 
 /** Unknown assets remain explicit; an empty static list is not a visual audit. */
 export function resourceCoverage(reference) {
@@ -67,13 +75,43 @@ export function currentResourceReview(runDir, state) {
 /** A previously absent local resource becoming available changes the baseline. */
 export function newlyAvailableResources(reference, projectRoot, allowed = new Set()) {
   const root = path.resolve(projectRoot), result = new Set();
+  const tracked = new Set((reference.files || []).map(item => item.path));
+  const observedCandidates = new Set((reference.unresolvedResources || []).flatMap(item => item.candidates || []));
+  const addUntrackedNestedVite = (source, resource) => {
+    const candidate = nestedViteSourceCandidate(root, source, resource);
+    if (!candidate || tracked.has(candidate) || (observedCandidates.has(candidate) && allowed.has(candidate))) return;
+    const file = path.resolve(root, candidate);
+    try {
+      const real = fs.realpathSync(file);
+      if (!real.startsWith(`${fs.realpathSync(root)}${path.sep}`)) throw new Error('nested Vite source is outside the project');
+      if (fs.statSync(real).isFile()) result.add(candidate);
+    } catch (error) { if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error; }
+  };
   for (const item of reference.unresolvedResources || []) {
     if (!Array.isArray(item?.candidates)) throw new Error('unresolved resource candidates are invalid');
     for (const candidate of item.candidates) {
       if (typeof candidate !== 'string' || !candidate || path.isAbsolute(candidate)) throw new Error('unresolved resource candidate is invalid');
       const absolute = path.resolve(root, candidate);
       if (!absolute.startsWith(`${root}${path.sep}`)) throw new Error('unresolved resource candidate escapes the project');
-      if (!allowed.has(candidate) && fs.existsSync(absolute) && fs.statSync(absolute).isFile()) result.add(candidate);
+      if (!allowed.has(candidate) && accessibleFile(absolute)) result.add(candidate);
+    }
+    addUntrackedNestedVite(item.source, item.reference);
+  }
+  // Historical captures may have resolved /src against the wrong root and
+  // therefore contain no unresolved entry; examine unchanged frozen HTML.
+  for (const item of reference.files || []) {
+    if (typeof item.path !== 'string' || !/\.html?$/i.test(item.path) || allowed.has(item.path)) continue;
+    const file = path.resolve(root, item.path);
+    if (!file.startsWith(`${root}${path.sep}`)) throw new Error('reference HTML escapes the project');
+    let real;
+    try { real = fs.realpathSync(file); } catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue; throw error; }
+    if (!real.startsWith(`${fs.realpathSync(root)}${path.sep}`)) throw new Error('reference HTML is outside the project');
+    const bytes = fs.readFileSync(real);
+    if (`sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` !== item.sha256) continue;
+    for (const { type, tag } of markupResourceTags(bytes.toString('utf8'))) {
+      if (type !== 'script') continue;
+      const src = markupAttribute(tag, 'src');
+      if (src) addUntrackedNestedVite(item.path, src);
     }
   }
   return [...result].sort();
@@ -100,7 +138,7 @@ export function newlyPreferredImports(reference, projectRoot, allowed = new Set(
     if (typeof candidate !== 'string' || !candidate || path.isAbsolute(candidate)) throw new Error('absent import candidate is invalid');
     const file = path.resolve(root, candidate);
     if (!file.startsWith(`${root}${path.sep}`)) throw new Error('absent import candidate escapes the project');
-    if (!allowed.has(candidate) && fs.existsSync(file) && fs.statSync(file).isFile()) result.add(candidate);
+    if (!allowed.has(candidate) && accessibleFile(file)) result.add(candidate);
   }
   return [...result].sort();
 }

@@ -12,5 +12,5 @@ try {
 
  fs.writeFileSync(file,original.replace(marker,marker+injection));
  const r=spawnSync(process.execPath,[file],{env:{...process.env,CODEX_HOME:home,APEX_CANDIDATE_CORE:candidate},encoding:'utf8',timeout:1200000,maxBuffer:8*1024*1024});
- assert.notEqual(r.status,0);assert.ok((r.stderr||'').includes('APEX_LEGACY_FORMAL_RECAPTURE_REQUIRED'),(r.stderr||r.stdout||r.error?.message||'').slice(-4000));console.log(JSON.stringify({status:'passed',scope:'old formal capture is routed to recapture with approvals preserved'}));
+ assert.notEqual(r.status,0);assert.ok(/^Error: APEX_LEGACY_FORMAL_RECAPTURE_REQUIRED$/m.test(r.stderr||''),(r.stderr||r.stdout||r.error?.message||'').slice(-4000));console.log(JSON.stringify({status:'passed',scope:'old formal capture is routed to recapture with approvals preserved'}));
 }finally{fs.rmSync(root,{recursive:true,force:true});}

@@ -2,13 +2,16 @@ required_capabilities:
   skills:
     - name: google-design-md
       role: design-contract-baseline
-      required: true
+      required: false
     - name: impeccable
       role: structure-and-product-grade-baseline
-      required: true
+      required: false
     - name: ui-ux-pro-max-skill
       role: page-level-visual-organization
-      required: true
+      required: false
+    - name: ui-ux-pro-max-catalog
+      role: optional-contextual-design-guidance
+      required: false
     - name: taste-skill
       role: anti-template-taste
       required: true

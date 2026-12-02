@@ -13,6 +13,8 @@ import { visualQualityEvidence } from './visual-quality-evidence.mjs';
 import { apiContractEvidenceCurrent, apiContractEvidenceAssessment } from './api-contract-evidence.mjs';
 import { apiObservationCurrent } from './api-http-observation.mjs';
 import { assessResourceVerification } from './existing-resource-runtime.mjs';
+import { prebaselineDependencyState } from './prebaseline-build-dependency-state.mjs';
+import crypto from 'node:crypto';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -91,6 +93,19 @@ const categoryForRequirement = {
 const required = [...new Set((deliveryContract.verificationRequirements || []).map(requirement => categoryForRequirement[requirement]).filter(Boolean))];
 for (const category of ['responsive', 'console']) if (plan.categories?.[category]?.length) required.push(category);
 const bundle = { schemaVersion: '3.0', code: [], runtime: [], visual: [], functional: [], siteRegression: [], responsive: [], accessibility: [], console: [], performance: [], contract: [], unverified: [], gate3: 'pending' };
+let reviewedBuild = null;
+if (policy && state.track === 'existing' && state.artifacts?.codeReference) {
+  const reference = read(path.join(runDir, state.artifacts.codeReference));
+  if (reference.reviewedImportExceptions) {
+    const manifestFile = path.join(projectRoot, 'package.json');
+    const sha = file => `sha256:${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}`;
+    const build = (plan.categories?.runtime || []).filter(check => check.id === 'package-build' && check.type === 'command' && check.command === 'npm run build');
+    if (build.length !== 1 || !declaredVerificationCommand(build[0], policy.inventory, policy.manifest)) bundle.unverified.push({ category: 'runtime', id: 'reviewed-import-build', status: 'unverified', reason: 'the current project-declared build is required for reviewed import exceptions' });
+    if (!required.includes('runtime')) required.push('runtime');
+    try { reviewedBuild = { before: prebaselineDependencyState(projectRoot), manifestSha256: sha(manifestFile), manifestFile }; }
+    catch { reviewedBuild = { before: null, manifestSha256: null, manifestFile }; }
+  }
+}
 if (policy && state.track === 'existing') {
   try {
     const resourceReview = assessResourceVerification(runDir, state);
@@ -105,6 +120,12 @@ for (const category of required) {
     bundle[category].push(result);
     if (result.status !== 'passed') bundle.unverified.push({ category, id: check.id, status: result.status, reason: result.reason || result.error || 'check-failed' });
   }
+}
+if (reviewedBuild) {
+  const after = prebaselineDependencyState(projectRoot);
+  let manifestSha256 = null; try { manifestSha256 = `sha256:${crypto.createHash('sha256').update(fs.readFileSync(reviewedBuild.manifestFile)).digest('hex')}`; } catch {}
+  bundle.reviewedImportBuild = { before: reviewedBuild.before, after, manifestSha256 };
+  if (!reviewedBuild.before || !after || JSON.stringify(reviewedBuild.before) !== JSON.stringify(after) || !manifestSha256 || manifestSha256 !== reviewedBuild.manifestSha256 || !bundle.runtime.some(item => item.id === 'package-build' && item.status === 'passed' && item.exitCode === 0)) bundle.unverified.push({ category: 'runtime', id: 'reviewed-import-build-state', status: 'unverified', reason: 'the build or its dependency and manifest state is unavailable or changed' });
 }
 const verificationStatus = bundle.unverified.length ? 'failed' : 'passed';
 bundle.verificationStatus = verificationStatus;

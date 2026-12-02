@@ -21,5 +21,5 @@ for (const dynamicId of ['baseline-role-select', 'baseline-role-rebudget', 'gate
   if (!workflowNode(dynamicId)) throw new Error(`dynamic role step missing workflow contract: ${dynamicId}`);
 }
 const waiting = workflowNode('implementation-role-wait');
-if (waiting.executor.script !== 'agent-runtime.mjs' || waiting.outputs.length || !waiting.completion.includes('existing job')) throw new Error('waiting must inspect the existing job rather than demand a new summary');
+if (waiting.executor.kind !== 'host-controlled-implementation' || waiting.outputs.length || !waiting.completion.includes('existing job') || !waiting.retry.includes('without starting')) throw new Error('waiting must observe the existing job without dispatching new work or demanding a summary');
 console.log(JSON.stringify({ status: 'passed', checkedStaticSteps: staticStepIds.length, checkedDynamicRolePatterns: 7 }));

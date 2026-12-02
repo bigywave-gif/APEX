@@ -10,26 +10,38 @@ export function ledgerBoundOutput(runDir, receipt, reference, digest, required =
   try {
     const root = fs.realpathSync(runDir);
     const stateFile = path.join(root, 'state.json');
-    const projection = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
     const ledgerFile = path.join(root, 'run-ledger.sqlite');
-    const projectionRequiresLedger = projection?.roleChain?.confirmationModel === 'two-confirmations';
-    if (!fs.existsSync(ledgerFile)) return !required && !projectionRequiresLedger;
+    if (!fs.existsSync(ledgerFile)) {
+      const projection = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
+      return !required && projection?.roleChain?.confirmationModel !== 'two-confirmations';
+    }
     const ledger = fs.realpathSync(ledgerFile);
     if (!ledger.startsWith(`${root}${path.sep}`) || !fs.statSync(ledger).isFile()) return false;
-    const db = new DatabaseSync(ledger, { readOnly: true });
-    try {
-      const snapshot = db.prepare('SELECT state_json, state_hash FROM state_snapshots ORDER BY id DESC LIMIT 1').get();
-      if (!snapshot) return false;
-      const durable = JSON.parse(snapshot.state_json);
-      if (`sha256:${crypto.createHash('sha256').update(JSON.stringify(durable)).digest('hex')}` !== snapshot.state_hash) return false;
-      const needsLedger = required || projectionRequiresLedger || durable?.roleChain?.confirmationModel === 'two-confirmations';
-      if (!needsLedger) return true;
-      if (!projection || `sha256:${crypto.createHash('sha256').update(JSON.stringify(projection)).digest('hex')}` !== snapshot.state_hash) return false;
-      if (!receipt?.authorizationRef || !receipt.action || !receipt.script || !receipt.operationKey) return false;
-      return db.prepare("SELECT metadata_json FROM artifacts WHERE reference = ? AND sha256 = ? AND status = 'verified'").all(reference, digest).some(row => {
-        try { const metadata = JSON.parse(row.metadata_json); return ['authorizationRef', 'action', 'script', 'operationKey'].every(key => metadata[key] === receipt[key]); } catch { return false; }
-      });
-    } finally { db.close(); }
+    const deadline = Date.now() + 600;
+    for (;;) {
+      let retry = false, db;
+      try {
+        const projection = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null;
+        db = new DatabaseSync(ledger, { readOnly: true });
+        db.exec('PRAGMA busy_timeout = 100;');
+        const snapshot = db.prepare('SELECT state_json, state_hash FROM state_snapshots ORDER BY id DESC LIMIT 1').get();
+        if (!snapshot) return false;
+        const durable = JSON.parse(snapshot.state_json);
+        if (`sha256:${crypto.createHash('sha256').update(JSON.stringify(durable)).digest('hex')}` !== snapshot.state_hash) return false;
+        const needsLedger = required || projection?.roleChain?.confirmationModel === 'two-confirmations' || durable?.roleChain?.confirmationModel === 'two-confirmations';
+        if (!needsLedger) return true;
+        if (!projection || `sha256:${crypto.createHash('sha256').update(JSON.stringify(projection)).digest('hex')}` !== snapshot.state_hash) retry = true;
+        else {
+          if (!receipt?.authorizationRef || !receipt.action || !receipt.script || !receipt.operationKey) return false;
+          return db.prepare("SELECT metadata_json FROM artifacts WHERE reference = ? AND sha256 = ? AND status = 'verified'").all(reference, digest).some(row => {
+            try { const metadata = JSON.parse(row.metadata_json); return ['authorizationRef', 'action', 'script', 'operationKey'].every(key => metadata[key] === receipt[key]); } catch { return false; }
+          });
+        }
+      } catch (error) { if (/locked|busy/i.test(error.message || '')) retry = true; else return false; }
+      finally { if (db) db.close(); }
+      if (!retry || Date.now() >= deadline) return false;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(50, deadline - Date.now()));
+    }
   } catch { return false; }
 }
 export function controlledOutput(runDir, reference, scripts, inputReferences = [], actions = ['verify']) {

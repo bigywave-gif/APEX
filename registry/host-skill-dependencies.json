@@ -43,9 +43,10 @@
       "required": true,
       "source": "github",
       "repository": "anthropics/skills",
+      "sourceRef": "00756142ab04c82a447693cf373c4e0c554d1005",
       "license": "upstream-terms-apply",
       "contentHash": "sha256:2e47d78846faeea4a56e9809c52700087a15a2155a3f293a3efbaded81398ef4",
-      "installCommand": "npx skills add anthropics/skills --skill doc-coauthoring -g -y"
+      "installCommand": "npx --yes skills add anthropics/skills@00756142ab04c82a447693cf373c4e0c554d1005 --skill doc-coauthoring -g -a codex --copy -y"
     },
     {
       "name": "taste-skill",
@@ -56,9 +57,10 @@
       "required": true,
       "source": "github",
       "repository": "Leonxlnx/taste-skill",
+      "sourceRef": "3c7017d636c3a4aad378433ea6d0cfa6c921da4a",
       "contentHash": "sha256:aa194351b246b8b4799099d4ed7b033d29eab6e6e3d58d8d2172978be7b3ec89",
       "license": "MIT",
-      "installCommand": "npx skills add Leonxlnx/taste-skill --skill design-taste-frontend -g -y"
+      "installCommand": "npx --yes skills add Leonxlnx/taste-skill@3c7017d636c3a4aad378433ea6d0cfa6c921da4a --skill design-taste-frontend -g -a codex --copy -y"
     }
   ]
 }

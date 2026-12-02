@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /** Real-browser acceptance through the existing Router/action/capture pipeline. */
 import fs from 'node:fs';
+import { deliveryReviewFixture } from './delivery-role-review-test-fixture.mjs';
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,7 +48,7 @@ function seedImplementationSeal(state) {
   state.artifacts.runtimeStateMatrix = 'fixture-runtime-state-matrix.json';
   fs.writeFileSync(path.join(runDir, state.artifacts.runtimeStateMatrix), JSON.stringify({ sourceProvenance: { ready: true, bindings: [], sourceSelectionIds: (plan.sourceSelections || []).map(item => item.id) } }));
   for (const [key, file] of Object.entries({ visualBundle: 'fixture-bundle.json', implementationMap: 'fixture-map.json', implementationPresentation: 'fixture-presentation.md', implementationPresentationManifest: 'fixture-presentation.json' })) {
-    fs.writeFileSync(path.join(runDir, file), key === 'implementationMap' ? JSON.stringify({ entries: [{ runtimeTarget: ['fixture-formal.html'] }] }) : key === 'visualBundle' ? JSON.stringify({ visualSourceManifest: { path: state.artifacts.visualSourceManifest, hash: sourceHash } }) : `fixture ${key}\n`); state.artifacts[key] = file;
+    fs.writeFileSync(path.join(runDir, file), key === 'implementationMap' ? JSON.stringify({ entries: [{ runtimeTarget: ['fixture-formal.html'] }] }) : key === 'visualBundle' ? JSON.stringify({ visualSourceManifest: { path: state.artifacts.visualSourceManifest, hash: sourceHash }, responsive: { viewports: [{ class: 'mobile', minWidth: 320, maxWidth: 767 }, { class: 'tablet', minWidth: 768, maxWidth: 1023 }, { class: 'desktop', minWidth: 1024, maxWidth: 1920 }] } }) : `fixture ${key}\n`); state.artifacts[key] = file;
   }
   const refs = [demoApproval, state.artifacts.visualBundle, state.artifacts.implementationMap, state.artifacts.implementationPresentation, state.artifacts.implementationPresentationManifest];
   const artifactHashes = refs.map(ref => ({ path: ref, sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(runDir, ref))).digest('hex') }));
@@ -317,7 +318,8 @@ try {
     for (const roleId of selection.selectedRoles.filter(id => id !== 'product-manager')) {
       const otherJob = agentRuntimeStatus(runDir).jobs.find(item => item.jobId === selection.agentJobs[roleId]);
       const otherClaim = run('apex-action.mjs', ['run', project, runId, session, roleAuth().authorizationRef, 'verify', 'agent-runtime.mjs', 'claim', runDir, otherJob.jobId, 'verify', crypto.randomUUID()]);
-      const otherInput = write(`fixture-${roleId}-review.json`, { ...advisory, roleId, productReview: undefined, requirementReview: undefined, requestCoverage: undefined, execution: { ...advisory.execution, sessionId: otherJob.payload.agentSessionId, skillBindings: otherJob.payload.skillBindings, leaseToken: otherClaim.leaseToken } });
+      const deliveryReview = deliveryReviewFixture(roleId, selection.inputBindings);
+      const otherInput = write(`fixture-${roleId}-review.json`, { ...advisory, roleId, productReview: undefined, requirementReview: undefined, requestCoverage: undefined, ...(deliveryReview.length ? { deliveryReview } : {}), execution: { ...advisory.execution, sessionId: otherJob.payload.agentSessionId, skillBindings: otherJob.payload.skillBindings, leaseToken: otherClaim.leaseToken } });
       run('apex-action.mjs', ['run', project, runId, session, roleAuth().authorizationRef, 'verify', 'role-advisory.mjs', 'record', runDir, 'verify', otherInput]);
     }
     const summary = run('apex-action.mjs', ['run', project, runId, session, roleAuth().authorizationRef, 'verify', 'role-advisory.mjs', 'summarize', runDir, 'verify']);
@@ -359,6 +361,12 @@ try {
     write('stitch-job.json', { status: 'ready', screenId: screens[0].screenId, promptHash: selection.generationInput.promptHash, skillAdaptation: expectedAdaptation });
   }
   const selectionFile = write('stitch-selection.json', selection);
+  const fixtureJob = path.join(runDir, 'stitch-job.json'), priorJob = fs.existsSync(fixtureJob) ? fs.readFileSync(fixtureJob) : null;
+  fs.writeFileSync(fixtureJob, JSON.stringify({ status: 'ready', projectId: 'other-project', screenId: screens[0].screenId, promptHash: selection.generationInput.promptHash }));
+  const mismatchAuth = run('apex-router.mjs', ['authorize', project, runId, session, 'sync_stitch']);
+  const mismatch = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'apex-action.mjs'), 'run', project, runId, session, mismatchAuth.authorizationRef, 'sync_stitch', 'stitch-sync.mjs', 'freeze', runDir, selectionFile], { encoding: 'utf8', timeout: 30000, env: { ...process.env, STITCH_HOST: mockEndpoint, STITCH_API_KEY: 'local-fixture-only' } });
+  if (mismatch.status === 0 || !mismatch.stderr.includes('project differs')) throw new Error(`freeze must reject a Screen bound to another project: ${mismatch.stderr}`);
+  if (priorJob) fs.writeFileSync(fixtureJob, priorJob); else fs.unlinkSync(fixtureJob);
   const legacyDownloads = screens.flatMap(screen => ['html.html', 'screenshot.png'].map(name => {
     const file = path.join(runDir, 'evidence', 'stitch', 'screens', screen.screenId, name);
     fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'previous frozen evidence');
@@ -489,8 +497,14 @@ try {
   const changedStitchAfterGate = run('apex-router.mjs', ['status', project, runId, session]);
   if (changedStitchAfterGate.nextRequiredAction !== 'recover' || changedStitchAfterGate.allowedActions.includes('implement') || changedStitchAfterGate.allowedActions.includes('verify')) throw new Error('changed Stitch evidence must block post-Gate-2 implementation and verification');
   fs.writeFileSync(firstEvidence, originalEvidence);
+  const rangeWidths = [{ class: 'mobile', min: 320, max: 767 }, { class: 'tablet', min: 768, max: 1023 }, { class: 'desktop', min: 1024, max: 1920 }].flatMap(range => [range.min, Math.floor((range.min + range.max) / 2), range.max].map(width => ({ class: range.class, width })));
+  const originalSpec = JSON.parse(fs.readFileSync(spec));
+  const formalSpec = write('formal-browser-spec.json', { ...originalSpec, screens: [...originalSpec.screens, ...rangeWidths.map(({ class: kind, width }) => ({ id: `range-${kind}-${width}`, route: '/', width, height: 800 }))] });
   const formalCaptureAuth = run('apex-router.mjs', ['authorize', project, runId, session, 'verify']);
-  run('apex-action.mjs', ['run', project, runId, session, formalCaptureAuth.authorizationRef, 'verify', 'browser-capture.mjs', 'capture', runDir, runtime.url, spec]);
+  run('apex-action.mjs', ['run', project, runId, session, formalCaptureAuth.authorizationRef, 'verify', 'browser-capture.mjs', 'capture', runDir, runtime.url, formalSpec]);
+  const formalCapture = JSON.parse(fs.readFileSync(path.join(runDir, 'evidence/runtime-browser-capture.json'))), matrixFile = path.join(runDir, 'fixture-runtime-state-matrix.json'), matrix = JSON.parse(fs.readFileSync(matrixFile));
+  matrix.rangeChecks = rangeWidths.map(({ class: kind, width }) => { const captured = formalCapture.evidence.find(item => item.id === `range-${kind}-${width}`); if (!captured) throw new Error(`missing formal range capture ${kind}:${width}`); return { class: kind, width, screenshot: captured.screenshot }; });
+  fs.writeFileSync(matrixFile, JSON.stringify(matrix));
   for (const screen of screens) {
     const pendingFormal = run('apex-router.mjs', ['status', project, runId, session]);
     if (pendingFormal.executionDirective?.currentStep?.id !== 'verify-formal-stitch-screen' || !pendingFormal.executionDirective.currentStep.details.includes(screen.screenId)) throw new Error(`Router must verify formal screen ${screen.screenId}`);

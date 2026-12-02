@@ -129,7 +129,9 @@ npm run preflight
 npm test
 ```
 
-默认安装到当前用户的 `~/.codex/apex/APEX`，同步 `~/.codex/skills/apex/SKILL.md`，并合并安装 APEX 的 Codex `Stop` Hook 与非阻断 `PreToolUse` 会话刷新 Hook。前者只在当前 Codex session 绑定了未完成 APEX Run 时阻止提前结束；后者会在已绑定旧 session 的下一次工具调用前重绑当前 Core/Bridge。若宿主设置了 `CODEX_HOME`，三者都以该目录为根。安装器不会覆盖非空 Core、不会改业务项目，也不会自动下载第三方 Skill；Preflight 会列出真实缺失项、来源与显式安装命令。Codex 若未来提供用户消息前 Hook，可复用同一 `refresh-session` 守卫实现模型开始回答前的完全热更新；当前不伪造未支持的事件。
+默认安装到当前用户的 `~/.codex/apex/APEX`，同步 `~/.codex/skills/apex/SKILL.md`，并合并安装 APEX 的 Codex `Stop` Hook 与非阻断 `PreToolUse` 会话刷新 Hook。前者只在当前 Codex session 绑定了未完成 APEX Run 时阻止提前结束；后者会在已绑定旧 session 的下一次工具调用前重绑当前 Core/Bridge。若宿主设置了 `CODEX_HOME`，三者都以该目录为根。安装器先在临时目录完成复制再发布 Core，并保留相对符号链接；复制中断不会留下半成品目标。若已发布的目标和原来源逐项一致，修复依赖或 Hook 后可重复运行原安装命令继续，既有目标或来源有变化时保持阻断，不覆盖任何修改。安装器不会覆盖非空 Core、不会改业务项目，也不会自动下载第三方 Skill；Preflight 会列出真实缺失项、来源与显式安装命令。必需的 `doc-coauthoring` 与 `taste-skill` 安装命令固定到已校验的上游提交，安装后须重新运行 Preflight；其他本地版本不会被此解析逻辑覆盖。Codex 若未来提供用户消息前 Hook，可复用同一 `refresh-session` 守卫实现模型开始回答前的完全热更新；当前不伪造未支持的事件。
+
+安装后请在正在使用的 Codex 宿主打开「设置 → Hooks」或 CLI 的 `/hooks`，核对 APEX 的 `PreToolUse` 和 `Stop` 是否已启用、已信任。Codex 会跳过尚待审阅的用户 Hook。APEX 预检的 `ready` 表示本地依赖就绪，宿主信任状态单独显示为 `not-checked`。[Codex Hook 审阅说明](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks)
 
 ## 使用方式
 
@@ -210,7 +212,7 @@ APEX 负责：
 如果目标是把 APEX 作为“开源且可长期使用的系统包”对外迁移，还必须额外满足：
 
 1. 关键规范、组件语言、工具来源具备公开来源与许可证
-2. 宿主本地 skill 不能作为硬依赖
+2. 必需 Skill 必须具有公开、可复现且可校验的来源；可选 Skill 不得阻断不适用的任务
 3. 插件 / 宿主能力必须有降级策略
 4. 采用状态以 [references/external/sources.yaml](references/external/sources.yaml) 与 [references/external/open-source-eligibility-policy.md](references/external/open-source-eligibility-policy.md) 为准
 

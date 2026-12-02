@@ -1,22 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { codexHome } from './apex-paths.mjs';
+import { apexRoot, codexHome } from './apex-paths.mjs';
 import { requiredSkillLoads } from './run-ledger.mjs';
+import { readRegularHostSkill, resolveHostSkill } from './host-skill-resolution.mjs';
 
 const digest = text => `sha256:${crypto.createHash('sha256').update(text).digest('hex')}`;
+const OPTIONAL_SKILL_MAX_BYTES = 1024 * 1024;
+const OPTIONAL_SKILL_OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
+function readOptionalSkill(file) {
+  const fd = fs.openSync(file, OPTIONAL_SKILL_OPEN_FLAGS);
+  try {
+    const before = fs.fstatSync(fd);
+    if (!before.isFile() || before.size < 1 || before.size > OPTIONAL_SKILL_MAX_BYTES) throw new Error('optional skill exceeds the bounded read limit or is not a file');
+    const bytes = Buffer.allocUnsafe(before.size + 1); let offset = 0;
+    while (offset < bytes.length) { const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) break; offset += count; }
+    const after = fs.fstatSync(fd);
+    if (offset !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) throw new Error('optional skill changed during bounded read');
+    return bytes.subarray(0, offset).toString('utf8');
+  } finally { fs.closeSync(fd); }
+}
 export function resolveTasteSkill(home = codexHome) {
-  const candidates = ['taste-skill', 'design-taste-frontend'].flatMap(name => [path.join(home, 'skills', name, 'SKILL.md'), path.join(path.dirname(home), '.agents', 'skills', name, 'SKILL.md')]);
-  const file = candidates.find(candidate => fs.existsSync(candidate));
+  const registry = JSON.parse(fs.readFileSync(path.join(apexRoot, 'registry', 'host-skill-dependencies.json'), 'utf8'));
+  const taste = registry.skills?.find(item => item.name === 'taste-skill');
+  if (!taste) throw new Error('required taste-skill registry is missing');
+  const file = resolveHostSkill(taste, home)?.path;
   if (!file) throw new Error('required taste-skill is not installed');
-  const content = fs.readFileSync(file, 'utf8');
+  const content = readRegularHostSkill(file).toString('utf8');
   if (!content.trim()) throw new Error('required taste-skill is empty');
   return { name: 'taste-skill', path: file, sha256: digest(content) };
 }
 export function loadTasteSkill(binding, home = codexHome) {
   const current = resolveTasteSkill(home);
   if (!binding || current.path !== binding.path || current.sha256 !== binding.sha256) throw new Error('required taste-skill changed after role selection');
-  const content = fs.readFileSync(current.path, 'utf8');
+  const content = readRegularHostSkill(current.path).toString('utf8');
   if (digest(content) !== binding.sha256) throw new Error('required taste-skill changed while being loaded');
   return { ...current, content };
 }
@@ -55,7 +72,8 @@ export function optionalSkillLoadCurrent(runDir, event, leaseToken) {
 // loaded only when the designer selects them for the current task.
 const optionalVisualSkills = [
   { name: 'google-design-md', aliases: ['google-design-md'], scope: '设计规范与实现约束' },
-  { name: 'ui-ux-pro-max-skill', aliases: ['ui-ux-pro-max-skill', 'ui-ux-pro-max'], scope: '多场景样式和 UX 参考' },
+  { name: 'ui-ux-pro-max-skill', aliases: ['ui-ux-pro-max-skill', 'ui-ux-pro-max'], scope: '设计素材与 UX 方向参考；实际样式来源和可检索数据库须分别核验' },
+  { name: 'ui-ux-pro-max-catalog', aliases: ['ui-ux-pro-max-catalog'], bundled: true, scope: '按需检索固定版本的风格、场景与 UX 元数据；设计师筛选并核验实际实现来源' },
   { name: 'impeccable', aliases: ['impeccable'], scope: '交互、响应式与设计审查' },
   { name: 'better-icons', aliases: ['better-icons'], scope: '图标选择与一致性' },
   { name: 'motion-ai-kit', aliases: ['motion-ai-kit'], scope: '交互动效与运动策略' },
@@ -75,9 +93,9 @@ const optionalVisualSkills = [
 export const supportedVisualSkillNames = new Set(['taste-skill', 'shadcn-ui-reference', ...optionalVisualSkills.map(item => item.name)]);
 export function availableVisualSkills(home = codexHome) {
   const curated = optionalVisualSkills.flatMap(item => {
-    const file = item.aliases.map(name => path.join(home, 'skills', name, 'SKILL.md')).find(candidate => fs.existsSync(candidate));
+    const file = item.bundled ? path.join(apexRoot, 'skills', item.name, 'SKILL.md') : item.aliases.map(name => path.join(home, 'skills', name, 'SKILL.md')).find(candidate => fs.existsSync(candidate));
     if (!file) return [];
-    try { const content = fs.readFileSync(file, 'utf8'); return content.trim() ? [{ name: item.name, scope: item.scope, path: file, sha256: digest(content) }] : []; } catch { return []; }
+    try { const content = readOptionalSkill(file); return content.trim() ? [{ name: item.name, scope: item.scope, path: file, sha256: digest(content) }] : []; } catch { return []; }
   });
   // Offer additional locally installed design skills by metadata only. The
   // designer still explicitly loads an applicable skill before claiming it.
@@ -89,8 +107,8 @@ export function availableVisualSkills(home = codexHome) {
     try {
       const file = path.join(directory, entry.name, 'SKILL.md'), stat = fs.statSync(file);
       if (!stat.isFile() || stat.size < 1) continue;
-      const fd = fs.openSync(file, 'r');
-      let head; try { const buffer = Buffer.alloc(8192); head = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8'); } finally { fs.closeSync(fd); }
+      const fd = fs.openSync(file, OPTIONAL_SKILL_OPEN_FLAGS);
+      let head; try { if (!fs.fstatSync(fd).isFile()) continue; const buffer = Buffer.alloc(8192); head = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8'); } finally { fs.closeSync(fd); }
       const front = head.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1];
       const name = front?.match(/^name:\s*["']?([a-z0-9][a-z0-9-]*)["']?\s*$/m)?.[1];
       const description = front?.match(/^description:\s*([^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*)/m)?.[1]?.replace(/^[>|][-+]?\s*/, '').replace(/\s+/g, ' ').replace(/^['"]|['"]$/g, '').trim();
@@ -99,7 +117,7 @@ export function availableVisualSkills(home = codexHome) {
       seenNames.add(name);
       if (stat.size > 1024 * 1024) continue;
       if (!description || !/\b(?:ui|ux|frontend|visual|design|brand|typography|iconography)\b|设计|视觉|界面|品牌|交互/i.test(description)) continue;
-      const content = fs.readFileSync(file, 'utf8');
+      const content = readOptionalSkill(file);
       discovered.set(name, { name, scope: description.slice(0, 240), path: file, sha256: digest(content) });
     } catch { /* Unreadable or malformed optional skills are not advertised. */ }
   }
@@ -108,7 +126,7 @@ export function availableVisualSkills(home = codexHome) {
 export function loadVisualSkill(name, expectedSha256, home = codexHome) {
   const binding = availableVisualSkills(home).find(item => item.name === name);
   if (!binding || binding.sha256 !== expectedSha256) throw new Error(`optional visual skill is missing or changed: ${name}`);
-  const content = fs.readFileSync(binding.path, 'utf8');
+  const content = readOptionalSkill(binding.path);
   if (digest(content) !== expectedSha256) throw new Error(`optional visual skill changed while being loaded: ${name}`);
   return { ...binding, content };
 }
@@ -116,14 +134,14 @@ export function loadVisualSkill(name, expectedSha256, home = codexHome) {
 export function availableStitchSkills(home = codexHome) {
   const file = path.join(home, 'skills', 'stitch-skill', 'SKILL.md');
   try {
-    const content = fs.readFileSync(file, 'utf8');
+    const content = readOptionalSkill(file);
     return content.trim() ? [{ name: 'stitch-design-taste', path: file, sha256: digest(content), scope: '仅提取适用于已确认 Demo 的 Stitch 表达，不改变其设计和交互' }] : [];
   } catch { return []; }
 }
 export function loadStitchSkill(name, expectedSha256, home = codexHome) {
   const binding = availableStitchSkills(home).find(item => item.name === name);
   if (!binding || binding.sha256 !== expectedSha256) throw new Error(`optional Stitch skill is missing or changed: ${name}`);
-  const content = fs.readFileSync(binding.path, 'utf8');
+  const content = readOptionalSkill(binding.path);
   if (digest(content) !== expectedSha256) throw new Error(`optional Stitch skill changed while being loaded: ${name}`);
   return { ...binding, content };
 }
@@ -143,13 +161,13 @@ export function availableAgentSkills(stage, roleId, home = codexHome) {
     ] : [];
   return names.flatMap(item => {
     const file = path.join(home, 'skills', item.name, 'SKILL.md');
-    try { const content = fs.readFileSync(file, 'utf8'); return content.trim() ? [{ ...item, path: file, sha256: digest(content) }] : []; } catch { return []; }
+    try { const content = readOptionalSkill(file); return content.trim() ? [{ ...item, path: file, sha256: digest(content) }] : []; } catch { return []; }
   });
 }
 export function loadAgentSkill(stage, roleId, name, expectedSha256, home = codexHome) {
   const binding = availableAgentSkills(stage, roleId, home).find(item => item.name === name);
   if (!binding || binding.sha256 !== expectedSha256) throw new Error(`optional agent skill is missing or changed: ${name}`);
-  const content = fs.readFileSync(binding.path, 'utf8');
+  const content = readOptionalSkill(binding.path);
   if (digest(content) !== expectedSha256) throw new Error(`optional agent skill changed while being loaded: ${name}`);
   return { ...binding, content };
 }

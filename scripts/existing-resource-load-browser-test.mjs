@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { npmCacheRoot } from './apex-paths.mjs';
 import { resourceImageProbeCode } from './existing-resource-runtime.mjs';
+import { runtimeResourceObservationCode } from './existing-runtime-resource-observation.mjs';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-resource-load-'));
 const cli = fs.readdirSync(npmCacheRoot).map(name => path.join(npmCacheRoot, name, 'node_modules/@playwright/cli/playwright-cli.js')).find(fs.existsSync);
 if (!cli) throw new Error('installed Playwright CLI is required');
@@ -30,5 +31,10 @@ try {
  const match = result.stdout.match(/### Result\s*\n([\s\S]*?)\n### /); assert.ok(match, result.stdout);
  let observations = JSON.parse(match[1].trim()); if (typeof observations === 'string') observations = JSON.parse(observations);
  assert.deepEqual(observations.map(item => item.status), ['passed','passed','unverified','unverified','unverified','unverified','not-rendered','unverified','not-rendered','unverified']);
+ const timingResult = call(['run-code', runtimeResourceObservationCode(['/ok.js','/ok.css','/missing.js','/missing.css','/never.js'])]);
+ assert.equal(timingResult.status, 0, timingResult.stderr || timingResult.stdout);
+ const timingMatch = timingResult.stdout.match(/### Result\s*\n([\s\S]*?)\n### /); assert.ok(timingMatch, timingResult.stdout);
+ let timing = JSON.parse(timingMatch[1].trim()); if (typeof timing === 'string') timing = JSON.parse(timing);
+ assert.deepEqual(timing.map(item => item.status), ['loaded','loaded','failed','failed','not-observed']);
  console.log(JSON.stringify({ status:'passed', test:'existing-resource-load-browser', checks:observations.length }));
 } finally { call(['close']); server.kill('SIGTERM'); fs.rmSync(root, { recursive:true, force:true }); }

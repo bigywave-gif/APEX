@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { newlyAvailableResources, newlyAvailableConfigs, newlyPreferredImports, assertResourceCoverage, validateResourceReviews } from './existing-resource-freshness.mjs';
 import { legacyExistingInspection } from './legacy-existing-inspection.mjs';
+import { declaredRuntimeWatchCurrent, declaredRuntimeSnapshotValid } from './existing-runtime-watch.mjs';
 import { assessResourceVerification } from './existing-resource-runtime.mjs';
 import { protectedVisualEvidenceChecks } from './scope-boundary.mjs';
 import { validateMultiStitch } from './stitch-screen-progress.mjs';
@@ -21,10 +22,14 @@ import { agentRuntimeStatus } from './run-ledger.mjs';
 import { controlledOutput, ledgerBoundOutput } from './verification-policy.mjs';
 import { validateRequirementReview } from './requirement-review.mjs';
 import { visualRevisionBindingCurrent } from './visual-revision-binding.mjs';
+import { roleInputReference, visualProductInputsCurrent } from './role-summary-binding.mjs';
 import { qualityEvidenceCurrent } from './quality-measurement-lib.mjs';
 import { stitchMachineSealCurrent, stitchMachineSealRequired } from './stitch-machine-seal.mjs';
 import { visualSourceCurrent } from './implementation-seal.mjs';
 import { assertMaterializationCurrent } from './materialization-current.mjs';
+import { assertVisualCapabilityEvidence } from './design-capability-contract.mjs';
+import { validateMotionSkills } from './motion-skill-policy.mjs';
+import { assertRecordedCodeReference, assertReviewedImportBuildEvidence, validateReviewedImportExceptions } from './reviewed-import-exceptions.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const schemas = path.join(root, 'core/runtime/schemas');
@@ -179,6 +184,7 @@ function validateRoleStage(runDir, state, stage) {
   const selectionFile = path.join(runDir, 'advisories', stage, 'selection.json');
   if (!fs.existsSync(selectionFile)) throw new Error(`controlled role selection is missing or stale: ${stage}`);
   const selection = readJson(selectionFile);
+  if (stage === 'visual' && !visualProductInputsCurrent(state, runDir, selection.inputBindings, { acceptApprovedLegacy: true })) throw new Error('visual role inputs must bind the registered product handoff');
   if (state.roleChain?.confirmationModel === 'two-confirmations' && stage === 'verify' && formalReviewArtifacts.some(artifact => !state.artifacts?.[artifact] || !selection.inputBindings?.some(binding => binding.artifact === artifact && binding.path === state.artifacts[artifact]))) throw new Error('verify role inputs must bind the current requirements, implementation and evidence');
   if (state.roleChain?.confirmationModel === 'two-confirmations' && stage === 'verify' && fs.existsSync(path.join(runDir, 'prompt-revisions.ndjson')) && !selection.inputBindings?.some(binding => binding.artifact === 'requirementRevisions' && binding.path === 'prompt-revisions.ndjson')) throw new Error('verify role inputs must bind current user revisions');
   if (state.roleChain?.confirmationModel === 'two-confirmations' && stage === 'implementation' && ['visualSourceManifest', 'dependencyLock', 'visualBundle', 'implementationMap'].some(artifact => !state.artifacts?.[artifact] || !selection.inputBindings?.some(binding => binding.artifact === artifact && binding.path === state.artifacts[artifact]))) throw new Error('implementation role inputs must bind the current source, dependency lock, visual bundle, and implementation map');
@@ -187,7 +193,7 @@ function validateRoleStage(runDir, state, stage) {
     // without becoming a mutable state.artifacts entry.  Keep this validator
     // aligned with Router roleStageReady so an audited visual revision cannot
     // make a completed stage falsely stale at Gate 2.
-    const current = state.artifacts?.[binding.artifact];
+    const current = roleInputReference(state, binding.artifact);
     const file = ['visualRevision', 'requirementRevisions'].includes(binding.artifact)
       ? path.resolve(runDir, binding.path)
       : current && resolveArtifact(runDir, current, '');
@@ -244,6 +250,7 @@ function assertStyleBaseline(style, expectedMode) {
 
 function assertExistingCodeReferenceUnchanged(runDir, state) {
   const reference = validateFile('code-reference.schema.json', requireArtifact(runDir, state, 'codeReference', 'code-reference.json'));
+  assertRecordedCodeReference(runDir, state.artifacts.codeReference);
   const projectRoot = path.resolve(reference.projectRoot);
   // Once Gate 2 has opened, the Existing snapshot remains immutable evidence,
   // but files inside the frozen implementation closure are expected to differ.
@@ -260,9 +267,17 @@ function assertExistingCodeReferenceUnchanged(runDir, state) {
     for (const entry of map.entries || []) if ((entry.runtimeTarget || []).some(target => !allowed.has(target))) throw new Error(`Implementation Map escapes the Existing change closure: ${entry.visualNode || '<unknown>'}`);
     return allowed;
   })();
-  if (state.roleChain?.confirmationModel === 'two-confirmations' && reference.importInspection !== 'literal-relative-script-v5') {
+  validateReviewedImportExceptions(runDir, projectRoot, reference, changedTargets, { implementationAllowed: state.gates?.gate2?.status === 'passed' && state.locks?.implementationAllowed === true });
+  if (state.roleChain?.confirmationModel === 'two-confirmations' && reference.importInspection !== 'literal-relative-script-v9') {
     const supplement = legacyExistingInspection(runDir, state, { allowedSourceChanges: changedTargets });
     if (!supplement.ready) throw new Error(`Existing legacy dependency inspection is unavailable: ${supplement.reason}`);
+  }
+  if (state.artifacts?.existingBaseline) {
+    const baseline = readJson(requireArtifact(runDir, state, 'existingBaseline', 'existing-baseline.json'));
+    const display = readJson(resolveArtifact(runDir, baseline.displayEvidence?.path, ''));
+    const runtimeWatch = declaredRuntimeWatchCurrent(projectRoot, reference, display.sourceSnapshot?.runtimeWatch);
+    if (!runtimeWatch.ready) throw new Error(`${runtimeWatch.reason}; reconcile the Existing browser evidence`);
+    if (display.sourceSnapshot?.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, display.sourceSnapshot.runtimeWatch, display.sourceSnapshot.runtimeSourceSnapshot)) throw new Error('declared runtime source snapshot is missing or changed');
   }
   const newResources = newlyAvailableResources(reference, projectRoot, changedTargets);
   if (newResources.length) throw new Error(`Existing code changed outside the approved scoped implementation closure: previously unavailable resource ${newResources[0]}`);
@@ -450,7 +465,9 @@ function validateGate2(runDir, { machineSealPending = false, stateFile } = {}) {
     validateFile('motion-capability-inventory.schema.json', inventoryFile);
     const selection = validateFile('motion-capability-selection.schema.json', selectionFile);
     const motionImplementation = validateFile('motion-implementation-map.schema.json', requireArtifact(runDir, state, 'motionImplementationMap', 'motion-implementation-map.json'));
-    if (selection.inventoryHash !== hashFile(inventoryFile) || !selection.designSkills.includes('ui-ux-pro-max-skill')) throw new Error('Motion capability selection is not bound to the current inventory and ui-ux-pro-max-skill');
+    if (selection.inventoryHash !== hashFile(inventoryFile)) throw new Error('Motion capability selection is not bound to the current inventory');
+    const motionSkills = state.roleChain?.confirmationModel === 'two-confirmations' ? assertVisualCapabilityEvidence(runDir, visualPlan.selectionAnalysis?.designCapabilities).applied : [];
+    validateMotionSkills(state.roleChain?.confirmationModel, motionSkills, selection.designSkills);
     const contractIds = new Set(motionContract.motions.map(item => item.id));
     const selected = new Map(selection.bindings.map(item => [item.motionId, item])); const implemented = new Map(motionImplementation.bindings.map(item => [item.motionId, item]));
     for (const motion of bundle.motion) {
@@ -606,6 +623,10 @@ function validateGate3(runDir) {
   }
   if (state.roleChain?.confirmationModel === 'two-confirmations' && (!state.artifacts?.verificationPlan || !controlledOutput(runDir, state.artifacts?.verificationBundle, ['verification-orchestrator.mjs'], [state.artifacts.verificationPlan]))) throw new Error('Gate 3 verification bundle must be an unchanged controlled verification output');
   const verification = validateFile('verification-bundle.schema.json', resolveArtifact(runDir, state.artifacts.verificationBundle, 'verification-bundle.json'));
+  if (state.track === 'existing' && state.artifacts?.codeReference) {
+    const reference = readJson(requireArtifact(runDir, state, 'codeReference', 'code-reference.json'));
+    if (reference.reviewedImportExceptions) assertReviewedImportBuildEvidence(reference.projectRoot, reference, readJson(requireArtifact(runDir, state, 'verificationPlan', 'verification-plan.json')), verification);
+  }
   const provenanceFile = requireArtifact(runDir, state, 'evidenceProvenance', 'evidence-provenance.json');
   if (state.roleChain?.confirmationModel === 'two-confirmations' && !controlledOutput(runDir, state.artifacts.evidenceProvenance, ['evidence-provenance.mjs'], [], ['record_context'])) throw new Error('Gate 3 provenance envelope must be an unchanged ledger-bound controlled seal');
   const provenance = validateFile('evidence-provenance.schema.json', provenanceFile);

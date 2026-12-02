@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { resolveStitchScreenReference } from './stitch-screen-binding.mjs';
 import { stitchScreenProgress, validateMultiStitch } from './stitch-screen-progress.mjs';
 import { resolveImplementationReference, directDemoCapture, resolveDirectImplementationReference } from './implementation-reference.mjs';
+import { commitRunState } from './run-ledger.mjs';
+import { formalStitchProgress } from './formal-stitch-progress.mjs';
 const apex = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-chart-optional-'));
 const run = (name, args) => spawnSync(process.execPath, [path.join(apex, 'scripts', name), ...args], { encoding: 'utf8', timeout: 30000 });
@@ -22,7 +24,7 @@ try {
   state.artifacts.visualExecutionPlan = 'visual-execution-plan.json';
   const sourceSelections = ['layout-a', 'chart-b', 'style-a', 'font-a', 'content-a'].map((id, index) => ({ id, kind: ['layout', 'component', 'style', 'font', 'content'][index], visualNodes: ['demo-root'], sourceType: 'native-web', sourceId: 'web', resourceId: id, version: 'current', materialization: 'native-web', parameters: index === 4 ? { origin: 'mock', fields: ['count'], implementation: 'local counter' } : {} }));
   fs.writeFileSync(path.join(dir, 'visual-execution-plan.json'), JSON.stringify({ sourceSelections }));
-  fs.writeFileSync(stateFile, JSON.stringify(state));
+  state.revision += 1; commitRunState(dir, state, { reason: 'chart-contract-fixture' });
   const deliveryFile = path.join(dir, 'delivery-contract.json');
   fs.writeFileSync(deliveryFile, JSON.stringify({ capabilities: ['frontend'] }));
   const image = path.join(dir, 'reference.png'); fs.writeFileSync(image, 'fixture image');
@@ -48,7 +50,7 @@ try {
   const proof = file => ({ path: path.relative(dir, file), sha256: digest(file) });
   const baseline = { browserCapture: proof(captureFile), screenCaptures: [{ id: 'home', url: 'http://localhost:4173/', viewport: '1440x900', screenshot: proof(image), dom: proof(domFile) }, { id: 'reports', url: 'http://localhost:4173/reports', viewport: '1440x900', screenshot: proof(image), dom: proof(domFile) }], journeyCaptures: [] };
   fs.writeFileSync(path.join(dir, 'runtime-visual-baseline.json'), JSON.stringify(baseline));
-  const current = JSON.parse(fs.readFileSync(stateFile)); current.artifacts.runtimeVisualBaseline = 'runtime-visual-baseline.json'; fs.writeFileSync(stateFile, JSON.stringify(current));
+  const current = JSON.parse(fs.readFileSync(stateFile)); current.artifacts.runtimeVisualBaseline = 'runtime-visual-baseline.json'; current.revision += 1; commitRunState(dir, current, { reason: 'screen-reference-fixture' });
   const screenInput = { ...input, source: 'runtime-visual-baseline', demoCapture: { kind: 'screen', id: 'home' }, analyticsLock: { charts: [] } };
   const screenInputFile = path.join(dir, 'screen-input.json'); fs.writeFileSync(screenInputFile, JSON.stringify(screenInput));
   const screenAuth = expect(run('apex-router.mjs', ['authorize', root, 'chart-test', 'chart-session', 'generate_visual']), 'authorize screen reference');
@@ -91,6 +93,18 @@ try {
   assert.throws(() => resolveImplementationReference(dir, implementationState, { kind: 'stitch', imageHash: screens[1].imageHash }, formalCapture), /exactly one/);
   assert.throws(() => resolveImplementationReference(dir, implementationState, { kind: 'stitch', imageHash: screens[1].imageHash, screenId: 'second' }, { ...formalCapture, url: 'http://formal.local/wrong' }), /route and viewport/);
   assert.throws(() => resolveImplementationReference(dir, implementationState, { kind: 'stitch', imageHash: screens[1].imageHash, screenId: 'second' }, { ...formalCapture, viewport: '390x844' }), /route and viewport/);
+  assert.throws(() => resolveImplementationReference(dir, implementationState, { kind: 'stitch', imageHash: screens[1].imageHash, screenId: 'second' }, { ...formalCapture, viewport: '1472x900' }), /route and viewport/, 'another width in the same device class must not replace the confirmed exact viewport');
+  fs.mkdirSync(path.join(dir, 'evidence'), { recursive: true });
+  const formalCaptureFile = path.join(dir, 'evidence/runtime-browser-capture.json');
+  const formalImage = { status: 'captured', id: 'home', ...formalCapture, screenshot: path.relative(dir, image), screenshotSha256: digest(image), domHtml: path.relative(dir, domFile), domSha256: digest(domFile) };
+  fs.writeFileSync(formalCaptureFile, JSON.stringify({ status: 'passed', evidence: [formalImage, { ...formalImage, id: 'range-desktop' }] }));
+  const formalState = { ...implementationState, roleChain: { confirmationModel: 'two-confirmations' }, locks: { stitchSkipped: false } };
+  const formalReceipts = [{ status: 'succeeded', action: 'verify', script: 'browser-capture.mjs', outputFileHashes: { 'evidence/runtime-browser-capture.json': digest(formalCaptureFile) } }];
+  assert.equal(formalStitchProgress(dir, formalState, formalReceipts).status, 'pending', 'the explicit Demo capture ID must disambiguate duplicate exact viewports');
+  fs.writeFileSync(formalCaptureFile, JSON.stringify({ status: 'passed', evidence: [{ ...formalImage, id: 'other-a' }, { ...formalImage, id: 'other-b' }] }));
+  formalReceipts[0].outputFileHashes['evidence/runtime-browser-capture.json'] = digest(formalCaptureFile);
+  assert.equal(formalStitchProgress(dir, formalState, formalReceipts).status, 'missing-capture', 'ambiguous same-viewport captures without the bound ID must not be guessed');
+
 
   fs.rmSync(path.join(dir, 'operations', 'screen-1.json'));
   assert.throws(() => validateMultiStitch(dir, resolvedState, freeze, global), /incomplete/);

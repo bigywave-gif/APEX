@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { assertAffectedOnlyPresentation } from './scope-boundary.mjs';
 import { assertExistingPlanScope, assertSitewideNarrativeCoverage } from './scope-boundary.mjs';
-import { commitRunState, readRunState } from './run-ledger.mjs';
+import { commitRunState, readRunStateForUpdate } from './run-ledger.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
 import { supportedVisualSkillNames } from './required-visual-skill.mjs';
 import { assertVisualCapabilityEvidence, assertVisualSkillDecisions } from './design-capability-contract.mjs';
 import { assertDesignContractCurrent } from './design-contract-evidence.mjs';
@@ -95,7 +96,7 @@ const [command, runArg, inputArg] = process.argv.slice(2);
 if (fs.realpathSync(apexRoot) !== fs.realpathSync(canonicalApexRoot)) die(`APEX must run from canonical root: ${canonicalApexRoot}`);
 if (command !== 'compile' || !runArg || !inputArg) die('usage: compile <run-dir> <visual-execution-plan.json>');
 const runDir = path.resolve(runArg); try { requireRouterAction(runDir, 'plan_visual'); } catch (error) { die(error.message); }
-const state = readRunState(runDir);
+const { state, expectedStateHash } = readRunStateForUpdate(runDir);
 if ((state.gates?.gate1?.status !== 'passed' && state.roleChain?.confirmationModel !== 'two-confirmations') || state.locks?.visualPlanApproved) die('a current product plan must be available before visual planning');
 const plan = read(path.resolve(inputArg));
 if (state.roleChain?.enabled && state.roleChain?.confirmationModel === 'two-confirmations') {
@@ -195,9 +196,11 @@ try {
   if (validation.status !== 0) validationFailure = (validation.stderr || validation.stdout || validation.error?.message || 'validator failed').trim();
 } finally { fs.rmSync(candidateDir, { recursive: true, force: true }); }
 if (validationFailure) die(`visual plan schema validation failed: ${validationFailure}`);
+const manifestFile = path.join(runDir, 'visual-plan-presentation-manifest.json');
+withBaselineApprovalLock(runDir, () => {
+const current = readRunStateForUpdate(runDir); if (current.state.locks?.visualPlanApproved || current.expectedStateHash !== expectedStateHash) die('run state changed before visual plan publication');
 write(planFile, plan);
 fs.writeFileSync(presentationFile, presentation);
-const manifestFile = path.join(runDir, 'visual-plan-presentation-manifest.json');
 write(manifestFile, {
   schemaVersion: '3.0',
   kind: 'visual-plan-presentation',
@@ -214,5 +217,6 @@ write(manifestFile, {
 state.artifacts.visualExecutionPlan = 'visual-execution-plan.json';
 state.artifacts.visualPlanPresentation = 'visual-plan-presentation.md';
 state.artifacts.visualPlanPresentationManifest = 'visual-plan-presentation-manifest.json';
-state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'visual-plan-recorded' });
+state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'visual-plan-recorded', expectedStateHash });
+});
 console.log(JSON.stringify({ visualExecutionPlan: planFile, visualPlanPresentation: presentationFile, visualPlanPresentationManifest: manifestFile, motions: plan.motion.length, plannedDependencies: plan.dependencies.filter(item => item.status === 'planned').length }));

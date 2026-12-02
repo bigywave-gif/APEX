@@ -1,6 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+
+// Create without replacing an existing receipt; later versions replace atomically.
+export function publishOperationReceipt(file, receipt, { create = false } = {}) {
+  const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, `${JSON.stringify(receipt, null, 2)}\n`, { flag: 'wx' });
+    if (create) fs.linkSync(temporary, file);
+    else fs.renameSync(temporary, file);
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
 
 // This only observes the local gateway process. Its absence does not prove
 // that subprocess descendants or external side effects have stopped.

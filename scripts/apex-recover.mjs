@@ -12,6 +12,9 @@ import { implementationSealCurrent, recoverImplementationSeal } from './implemen
 import { recoverStitchMachineSeal, stitchMachineSealCurrent, stitchMachineSealRequired } from './stitch-machine-seal.mjs';
 import { inspectRunningOperations, markInterruptedOperations } from './operation-recovery.mjs';
 import { archivedMissingReferences } from './recovery-archive.mjs';
+import { recoverInventoryPublications } from './inventory-publication-recovery.mjs';
+import { recoverReferencePublications } from './reference-publication-recovery.mjs';
+import { recoverStitchJobPublications } from './stitch-job-publication.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -49,7 +52,9 @@ if (pendingRevisions.length) {
     catch (error) { die(`revision replay refused: ${error.message}`); }
     const replay = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'apex-router.mjs'), 'resume-revision', process.env.APEX_ROUTER_PROJECT_ROOT, process.env.APEX_ROUTER_RUN_ID, process.env.APEX_ROUTER_SESSION_ID, claim.transactionId, claim.replayClaimId], { encoding: 'utf8', timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
     if (replay.status !== 0) die(`revision replay failed: ${(replay.stderr || replay.stdout || replay.error?.message || 'unknown failure').trim()}`);
-    process.stdout.write(replay.stdout); process.exit(0);
+    let outcome; try { outcome = JSON.parse(replay.stdout); } catch { die('revision replay returned an invalid response'); }
+    const summary = { status: 'revision-replayed', transactionId: claim.transactionId, revisionOutcome: outcome.revisionOutcome || null, nextRequiredAction: outcome.nextRequiredAction || null, reconciliation: { status: outcome.integrity?.status || 'unverified' } };
+    fs.writeSync(1, `${JSON.stringify(summary)}\n`); process.exit(0);
   }
 }
 let stitchSealRecovery = null;
@@ -82,6 +87,30 @@ if (state.gates?.gate2?.status === 'passed' && state.locks?.implementationAllowe
 }
 const interruptedOperations = markInterruptedOperations(runDir, operationInspection.interrupted);
 const recoveredAgentJobs = recoverAgentJobs(runDir);
+const stitchJobPublicationRecovery = recoverStitchJobPublications(runDir);
+if (stitchJobPublicationRecovery.unresolved.length) die(`Stitch job publication requires investigation: ${stitchJobPublicationRecovery.unresolved[0].reason}`);
+let inventoryPublicationRecovery;
+try { inventoryPublicationRecovery = recoverInventoryPublications(runDir); }
+catch (error) { die(`inventory publication recovery refused: ${error.message}`); }
+if (inventoryPublicationRecovery.unresolved.length) die(`inventory publication requires investigation: ${inventoryPublicationRecovery.unresolved[0].reason}`);
+let referencePublicationRecovery;
+try { referencePublicationRecovery = recoverReferencePublications(runDir); }
+catch (error) { die(`reference publication recovery refused: ${error.message}`); }
+if (referencePublicationRecovery.unresolved.length) die(`reference publication requires investigation: ${referencePublicationRecovery.unresolved[0].reason}`);
+if (referencePublicationRecovery.forwarded.length && inventoryPublicationRecovery.forwarded.length) die('simultaneous committed publication recovery requires investigation');
+if (referencePublicationRecovery.forwarded.length) {
+  const current = reconcileRun(runDir);
+  if (current.status !== 'consistent') die(`committed reference is intact but other run evidence still requires recovery: ${JSON.stringify(current.issues || []).slice(0, 1200)}`);
+  appendLedgerEvent(runDir, { type: 'reference-publication-forward-recovered', operations: referencePublicationRecovery.forwarded.map(item => item.operation) });
+  console.log(JSON.stringify({ status: 'reference-forward-recovered', references: referencePublicationRecovery.forwarded[0].paths, referencePublicationRecovery, reconciliation: current })); process.exit(0);
+}
+if (inventoryPublicationRecovery.forwarded.length) {
+  const current = reconcileRun(runDir);
+  if (current.status !== 'consistent') die(`committed inventory is intact but other run evidence still requires recovery: ${JSON.stringify(current.issues || []).slice(0, 1200)}`);
+  appendLedgerEvent(runDir, { type: 'inventory-publication-forward-recovered', operations: inventoryPublicationRecovery.forwarded.map(item => item.operation) });
+  console.log(JSON.stringify({ status: 'inventory-forward-recovered', inventory: inventoryPublicationRecovery.forwarded[0].path, inventoryPublicationRecovery, reconciliation: current, note: 'The existing committed state is retained; the controlled recovery action must register its returned inventory.' }));
+  process.exit(0);
+}
 // A guarded compiler may reject a newly corrected input before it can emit a
 // replacement receipt.  The old input registration then has an intentionally
 // stale hash and used to keep recovery permanently repair-required.  Inputs
@@ -125,8 +154,8 @@ if (changed.some(item => ['siteContract', 'functionalFreeze', 'stitchFreeze', 'v
 if (changed.length || invalidates.has('gate3')) state.gates.gate3 = { status: 'revoked', at: new Date().toISOString(), evidence: ['recovery-input-changed'] };
 state.revision = Number(state.revision || 0) + 1;
 state.updatedAt = new Date().toISOString();
-commitRunState(runDir, state, { reason: 'controlled-recovery', expectedStateHash, event: { type: 'run-recovered', changed, invalidates: [...invalidates], interruptedOperations, recoveredAgentJobs } });
-appendLedgerEvent(runDir, { type: 'recovery-complete', interruptedOperations, recoveredAgentJobs, archivedArtifacts, staleInputReferences, mismatchedRuntimeEvidenceReferences, implementationSealRecovery, stitchSealRecovery });
+commitRunState(runDir, state, { reason: 'controlled-recovery', expectedStateHash, event: { type: 'run-recovered', changed, invalidates: [...invalidates], interruptedOperations, recoveredAgentJobs, inventoryPublicationRecovery, referencePublicationRecovery, stateHash: `sha256:${crypto.createHash('sha256').update(JSON.stringify(state)).digest('hex')}` } });
+appendLedgerEvent(runDir, { type: 'recovery-complete', interruptedOperations, recoveredAgentJobs, archivedArtifacts, staleInputReferences, mismatchedRuntimeEvidenceReferences, implementationSealRecovery, stitchSealRecovery, inventoryPublicationRecovery });
 const reconciliation = reconcileRun(runDir);
-console.log(JSON.stringify({ checkpoint: latestRef?.path || null, changed, invalidates: [...invalidates], interruptedOperations, recoveredAgentJobs, archivedArtifacts, revisionRecovery, stitchSealRecovery, reconciliation, gate2: state.gates.gate2.status, gate3: state.gates.gate3.status }));
+console.log(JSON.stringify({ checkpoint: latestRef?.path || null, changed, invalidates: [...invalidates], interruptedOperations, recoveredAgentJobs, archivedArtifacts, revisionRecovery, stitchSealRecovery, stitchJobPublicationRecovery, inventoryPublicationRecovery, referencePublicationRecovery, reconciliation, gate2: state.gates.gate2.status, gate3: state.gates.gate3.status }));
 if (reconciliation.status !== 'consistent') process.exitCode = 2;

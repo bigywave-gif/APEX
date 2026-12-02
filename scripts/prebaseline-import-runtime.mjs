@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { canonicalApexRoot, npmCacheRoot, playwrightBridge } from './apex-paths.mjs';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { prebaselineObservationBinding } from './prebaseline-import-review.mjs';
-import { prebaselineRuntimeProbeCode } from './prebaseline-runtime-probe.mjs';
+import { matchPrebaselineSources, prebaselineRuntimeProbeCode } from './prebaseline-runtime-probe.mjs';
 import { runControlledSubprocess } from './controlled-subprocess.mjs';
 import { observeLocalListener } from './local-listener-observation.mjs';
+import { probeFailedResources } from './prebaseline-resource-probe.mjs';
 
 const apex = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [command, runArg, originArg] = process.argv.slice(2);
@@ -83,10 +84,12 @@ try {
   spawnSync(executable, argumentsFor(['close']), { cwd: root, env, encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
 }
 if (sha(fs.readFileSync(stateFile)) !== stateHash || !checkBinding()) die('inspection, roles, or Run state changed during browser observation');
-const matchingHashes = new Set(sources.map(item => item.sha256)), loadedByHash = new Map();
-for (const route of results) for (const item of route.responses) if (matchingHashes.has(item.sha256)) { const loaded = loadedByHash.get(item.sha256) || []; loaded.push({ route: route.route, path: item.path, resourceType: item.resourceType }); loadedByHash.set(item.sha256, loaded); }
-const observations = sources.map(source => ({ ...source, loadedAt: loadedByHash.get(source.sha256) || [] }));
+const matchingHashes = new Set(sources.map(item => item.sha256));
+const observations = matchPrebaselineSources(sources, results);
 const sanitizedRoutes = results.map(({ responses, ...route }) => ({ ...route, matchedResponses: responses.filter(item => matchingHashes.has(item.sha256)) }));
+const failedPaths = [...new Set(results.flatMap(route => route.failedResources || []).filter(item => Number.isInteger(item.status) && item.status >= 400 && typeof item.path === 'string' && item.path.startsWith('/') && !item.path.startsWith('//') && !item.path.includes('\\') && item.path.length <= 1024).map(item => item.path))].slice(0, 3);
+const resourceProbes = await probeFailedResources(origin.origin, failedPaths);
+if (sha(fs.readFileSync(stateFile)) !== stateHash || !checkBinding()) die('inspection, roles, or Run state changed during resource probes');
 const token = path.basename(process.env.APEX_ROUTER_AUTHORIZATION_REF || '', '.json');
 if (!/^[a-f0-9-]{36}$/.test(token)) die('invalid authorization identity');
 const directory = path.join(root, 'evidence', 'prebaseline-runtime'); fs.mkdirSync(directory, { recursive: true });
@@ -94,7 +97,7 @@ if (fs.realpathSync(directory) !== directory) die('observation directory must be
 const output = path.join(directory, `${token}.json`);
 const listenerAfter = observeLocalListener(Number(origin.port), project);
 const serviceOwnership = listenerBefore && listenerAfter ? (JSON.stringify(listenerBefore) === JSON.stringify(listenerAfter) ? 'project-cwd-observed' : 'changed-during-observation') : (listenerBefore || listenerAfter ? 'changed-during-observation' : 'unverified');
-const value = { schemaVersion: '1.0', type: 'prebaseline-runtime-observation', status: 'observed', runId: snapshot.runId, binding, origin: origin.origin, serviceOwnership, serviceProcess: serviceOwnership === 'project-cwd-observed' ? listenerBefore : null, serviceProcesses: { before: listenerBefore, after: listenerAfter }, routes: sanitizedRoutes, sources: observations, observedAt: new Date().toISOString(), limitations: ['project-cwd-does-not-prove-served-content-or-service-ownership', 'loaded-source-hash-does-not-prove-execution-or-all-interactions', 'not-a-build-result-or-an-import-exception', 'route-interception-does-not-prove-complete-network-isolation'] };
+const value = { schemaVersion: '1.0', type: 'prebaseline-runtime-observation', status: 'observed', runId: snapshot.runId, binding, origin: origin.origin, serviceOwnership, serviceProcess: serviceOwnership === 'project-cwd-observed' ? listenerBefore : null, serviceProcesses: { before: listenerBefore, after: listenerAfter }, routes: sanitizedRoutes, sources: observations, resourceProbes, observedAt: new Date().toISOString(), limitations: ['project-cwd-does-not-prove-served-content-or-service-ownership', 'loaded-source-hash-does-not-prove-execution-or-all-interactions', 'not-a-build-result-or-an-import-exception', 'route-interception-does-not-prove-complete-network-isolation', 'head-probes-are-not-proof-of-get-or-application-behavior'] };
 const serialized = `${JSON.stringify(value, null, 2)}\n`;
 if (Buffer.byteLength(serialized) > 4 * 1024 * 1024) die('observation exceeds the bounded evidence size');
 fs.writeFileSync(output, serialized, { flag: 'wx' });

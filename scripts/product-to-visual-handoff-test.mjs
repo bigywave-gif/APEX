@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { spawnSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
-import { agentRuntimeStatus } from './run-ledger.mjs';
+import { agentRuntimeStatus, claimAgentJob, completeAgentAdvisory } from './run-ledger.mjs';
+import { visualProductInputsCurrent } from './role-summary-binding.mjs';
+import { DatabaseSync } from 'node:sqlite';
 const core=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const router=path.join(core,'scripts/apex-router.mjs'), action=path.join(core,'scripts/apex-action.mjs');
 const project=fs.mkdtempSync(path.join(os.tmpdir(),'apex-product-handoff-')), id='handoff', session='handoff-session', dir=path.join(project,'.apex/runs',id);
@@ -53,11 +55,43 @@ try {
  const visualSelection=invoke('plan_visual','role-advisory.mjs',['select',dir,'visual']);
  assert.ok(visualSelection.selectedRoles.includes('ui-designer'));
  const visual=JSON.parse(fs.readFileSync(path.join(dir,'advisories/visual/selection.json')));
+ const productRefs = {gate1Presentation:'gate1-presentation.md', gate1RoleDecisionSummary:'advisories/gate1/role-decision-summary.md', gate1PresentationRegistration:registered.receipt};
+ const productState = JSON.parse(fs.readFileSync(path.join(dir,'state.json')));
+ const oldBindings = visual.inputBindings.filter(binding => !(binding.artifact in productRefs));
+ assert.equal(visualProductInputsCurrent(productState, dir, oldBindings), false);
+ for (const [artifact, reference] of Object.entries(productRefs)) {
+  const bytes = fs.readFileSync(path.join(dir, reference));
+  assert.deepEqual(visual.inputBindings.find(binding => binding.artifact === artifact), {artifact, path: reference, sha256:'sha256:'+crypto.createHash('sha256').update(bytes).digest('hex')});
+ }
+ const designerJob = visual.agentJobs['ui-designer'];
+ const inputEstimate = visual.inputBindings.reduce((sum, binding) => sum + Math.max(1, Math.ceil(fs.statSync(path.join(dir, binding.path)).size / 4)), 0);
+ assert.equal(visual.tokenBudget.inputFloor, inputEstimate);
+ const summaryPath = path.join(dir, productRefs.gate1RoleDecisionSummary);
+ const summaryBytes = fs.readFileSync(summaryPath);
+ try {
+  fs.appendFileSync(summaryPath, '\nChanged product decision');
+  assert.throws(() => claimAgentJob(dir, designerJob, {claimKey:crypto.randomUUID()}), /Gate 1 role summary is stale/);
+  assert.equal(agentRuntimeStatus(dir,designerJob).jobs[0].attempt, 0);
+ } finally { fs.writeFileSync(summaryPath, summaryBytes); }
  for(const roleId of visual.selectedRoles){
   const job=agentRuntimeStatus(dir,visual.agentJobs[roleId]).jobs[0];
-  const claim=invoke('plan_visual','agent-runtime.mjs',['claim',dir,job.jobId,'visual']);
+  const claimKey = crypto.randomUUID();
+  const claim=invoke('plan_visual','agent-runtime.mjs',['claim',dir,job.jobId,'visual',claimKey]);
   const execution={inputTokens:0,outputTokens:0,usageSource:'estimated',model:'test-fixture',sessionId:job.payload.agentSessionId,skillBindings:job.payload.skillBindings,leaseToken:claim.leaseToken};
   if(roleId==='ui-designer'){
+   assert.deepEqual(claim.payload.inputBindings, visual.inputBindings);
+   assert.deepEqual(claim.productHandoff.map(item => item.content), [fs.readFileSync(path.join(dir, productRefs.gate1Presentation),'utf8'), summaryBytes.toString('utf8')]);
+   assert.ok(claim.reservedTokens >= inputEstimate + visual.tokenBudget.requiredSkillFloor + 1000);
+   const replay = claimAgentJob(dir, designerJob, {claimKey, replayOnly:true});
+   assert.equal(replay.idempotent, true);
+   assert.equal(replay.productHandoff, undefined);
+   const planPath = path.join(dir, productRefs.gate1Presentation);
+   const planBytes = fs.readFileSync(planPath);
+   try {
+    fs.appendFileSync(planPath, '\nChanged acceptance');
+    assert.throws(() => completeAgentAdvisory(dir, designerJob, {leaseToken:claim.leaseToken, output:path.join(dir,'advisories/visual/ui-designer.json'), content:'{}', inputTokens:0, outputTokens:0}), /registered product handoff changed/);
+    assert.equal(agentRuntimeStatus(dir,designerJob).jobs[0].status, 'running');
+   } finally { fs.writeFileSync(planPath, planBytes); }
    assert.ok(claim.requiredSkill?.content && claim.requiredSkill.sha256);
    execution.tasteSkillUsage={sha256:claim.requiredSkill.sha256,appliedRules:['Use task-specific hierarchy.'],notApplicableRules:['Avoid unrelated landing-page effects.']};
    execution.optionalSkillUsage=[];
@@ -73,6 +107,12 @@ try {
    recommendations:[{id:roleId+'-decision',choice:'Preserve clear task hierarchy.',rationale:'The page must communicate task completion.',acceptance:['The visual hierarchy follows the product task.']}],execution,status:'ready'};
   invoke('plan_visual','role-advisory.mjs',['record',dir,'visual',put('visual-'+roleId+'.json',review)]);
  }
+ const usageDb = new DatabaseSync(path.join(dir, 'run-ledger.sqlite'), {readOnly:true});
+ try {
+  const usage = usageDb.prepare("SELECT metadata_json FROM token_usage WHERE stage = 'visual' AND agent_id = 'ui-designer'").all();
+  assert.equal(usage.length, 1);
+  assert.equal(JSON.parse(usage[0].metadata_json).estimatedByteHeuristic.input, inputEstimate);
+ } finally { usageDb.close(); }
  invoke('plan_visual','role-advisory.mjs',['summarize',dir,'visual']);
  assert.ok(fs.readdirSync(path.join(dir,'invalidated')).some(epoch=>{const file=path.join(dir,'invalidated',epoch,'role-advisory-manifest.json');return fs.existsSync(file)&&fs.readFileSync(file).equals(productManifestSnapshot)}),'visual summary must preserve the exact previous product role manifest');
  const runDir=dir;

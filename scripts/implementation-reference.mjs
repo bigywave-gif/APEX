@@ -13,12 +13,13 @@ export function resolveImplementationReference(runDir, state, baseline, capture 
   if (!fs.existsSync(file) || !fs.realpathSync(file).startsWith(`${root}${path.sep}`) || hash(file) !== screen.imageHash) throw new Error('frozen Stitch implementation image is missing or changed');
   let visual = null;
   if (freeze.approvedScreens.length > 1) {
-    visual = resolveStitchScreenReference(runDir, state, screen).visual;
+    const reference = resolveStitchScreenReference(runDir, state, screen);
+    visual = reference.visual;
     if (capture) {
       const actual = new URL(capture.url), expected = new URL(screen.route, actual.origin);
       const width = Number(String(capture.viewport || '').split('x')[0]);
       const viewport = width < 768 ? 'mobile' : width < 1100 ? 'tablet' : 'desktop';
-      if (!width || actual.origin !== expected.origin || actual.pathname !== expected.pathname || actual.search !== expected.search || actual.hash !== expected.hash || viewport !== screen.viewport) throw new Error('formal capture does not match the selected Stitch screen route and viewport');
+      if (!width || actual.origin !== expected.origin || actual.pathname !== expected.pathname || actual.search !== expected.search || actual.hash !== expected.hash || viewport !== screen.viewport || capture.viewport !== reference.binding.viewport) throw new Error('formal capture does not match the selected Stitch screen route and viewport');
     }
   }
   return { screen, image: file, visual };

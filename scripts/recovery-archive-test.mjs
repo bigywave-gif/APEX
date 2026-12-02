@@ -25,7 +25,9 @@ try {
   assert.deepEqual(archivedMissingReferences(run, issues, events, { artifacts: { roleDecisionSummaries: { visual: ref } } }), [], 'state-referenced evidence must not be retired');
   assert.deepEqual(archivedMissingReferences(run, issues, events, { gates: { gate2: { status: 'passed', evidence: [ref] } } }), [], 'approval evidence still referenced by a Gate must not be retired');
   assert.deepEqual(archivedMissingReferences(run, issues, events), [ref]);
-  archiveArtifacts(run, archivedMissingReferences(run, issues, events), 'verified-invalidated-fixture');
+  assert.throws(() => archiveArtifacts(run, [ref], 'refuse-changed-version', { expectedHashes: { [ref]: hash('other') } }), /artifact changed before archival/, 'a changed registered version must never be retired');
+  assert.equal(reconcileRun(run).status, 'repair-required');
+  archiveArtifacts(run, archivedMissingReferences(run, issues, events), 'verified-invalidated-fixture', { expectedHashes: { [ref]: hash(original) } });
   assert.equal(reconcileRun(run).status, 'consistent');
   put(ref, 'rebuilt current evidence');
   recordArtifact(run, { artifactId: 'new', reference: ref, sha256: hash('rebuilt current evidence') });

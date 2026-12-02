@@ -20,8 +20,13 @@ export function formalStitchProgress(runDir, state, receipts) {
         if (item.status !== 'captured') return false;
         try { resolveImplementationReference(runDir, state, { kind: 'stitch', screenId: screen.screenId, imageHash: screen.imageHash }, item); return true; } catch { return false; }
       });
-      if (matches.length !== 1) return { status: 'missing-capture', screenId: screen.screenId, reason: `expected one matching formal capture, found ${matches.length}` };
-      const item = matches[0], image = path.resolve(runDir, item.screenshot || ''), html = path.resolve(runDir, item.domHtml || '');
+      // Responsive range sampling can include the confirmed exact viewport
+      // more than once. An explicit matching Demo capture ID is a stable
+      // discriminator; without it, retain the ambiguity instead of guessing.
+      const named = matches.filter(item => item.id === screen.demoCapture?.id);
+      const item = matches.length === 1 ? matches[0] : named.length === 1 ? named[0] : null;
+      if (!item) return { status: 'missing-capture', screenId: screen.screenId, reason: `expected one matching formal capture, found ${matches.length}` };
+      const image = path.resolve(runDir, item.screenshot || ''), html = path.resolve(runDir, item.domHtml || '');
       if (!inside(image) || !inside(html) || hash(image) !== item.screenshotSha256 || hash(html) !== item.domSha256) return { status: 'missing-capture', screenId: screen.screenId, reason: 'formal screenshot or DOM changed' };
       const key = crypto.createHash('sha256').update(screen.screenId).digest('hex'), ref = `evidence/parity/implementation-result-${key}.json`, file = path.join(runDir, ref);
       if (!inside(file)) return { status: 'pending', screenId: screen.screenId, captureId: item.id };

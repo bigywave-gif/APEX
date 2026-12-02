@@ -112,6 +112,51 @@ try {
     const verifyJob = enqueueAgentJob(recovery, { agentId: 'verify-after-retry', stage: 'verify', inputHash: 'verify', payload: { tokenBudget: 30, stageTokenBudget: 200 } });
     assert.equal(claimAgentJob(recovery, verifyJob.jobId).status, 'running');
   } finally { fs.rmSync(recovery, { recursive: true, force: true }); }
+  const verifyPreservesRecovery = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-verify-preserve-recovery-'));
+  try {
+    const state = { runId: 'verify-preserves-recovery', revision: 1, track: 'greenfield', scope: 'standard', gates: {}, artifacts: {} };
+    fs.writeFileSync(path.join(verifyPreservesRecovery, 'state.json'), JSON.stringify(state)); initializeLedger(verifyPreservesRecovery, state, 'budget-test');
+    configureRunTokenBudget(verifyPreservesRecovery, { limit: 100, verificationReserve: 20, recoveryReserve: 30 });
+    registerAgent(verifyPreservesRecovery, { agentId: 'recoverable', vocation: 'review', stage: 'visual' });
+    const recoverable = enqueueAgentJob(verifyPreservesRecovery, { agentId: 'recoverable', stage: 'visual', inputHash: 'first', payload: { tokenBudget: 10 } });
+    const firstLease = claimAgentJob(verifyPreservesRecovery, recoverable.jobId);
+    settleAgentJob(verifyPreservesRecovery, recoverable.jobId, { status: 'failed', leaseToken: firstLease.leaseToken, retryDelayMs: 0, usage: { inputTokens: 5, outputTokens: 0, usageSource: 'provider-reported' } });
+    registerAgent(verifyPreservesRecovery, { agentId: 'oversized-verifier', vocation: 'review', stage: 'verify' });
+    const oversized = enqueueAgentJob(verifyPreservesRecovery, { agentId: 'oversized-verifier', stage: 'verify', inputHash: 'large', payload: { tokenBudget: 80 } });
+    assert.equal(claimAgentJob(verifyPreservesRecovery, oversized.jobId).reason, 'run-budget-insufficient', 'verification cannot spend the recovery reserve');
+    for (const key of ['reportedAvailable', 'admissionAvailable', 'remainingRecoveryReserve', 'effectiveLimit']) assert.equal(readRunMetrics(verifyPreservesRecovery).tokens.runBudget[key], agentRuntimeStatus(verifyPreservesRecovery).runBudget[key], `metrics and ledger must agree on ${key}`);
+    registerAgent(verifyPreservesRecovery, { agentId: 'bounded-verifier', vocation: 'review', stage: 'verify' });
+    const bounded = enqueueAgentJob(verifyPreservesRecovery, { agentId: 'bounded-verifier', stage: 'verify', inputHash: 'bounded', payload: { tokenBudget: 65 } });
+    const verification = claimAgentJob(verifyPreservesRecovery, bounded.jobId); assert.equal(verification.status, 'running');
+    settleAgentJob(verifyPreservesRecovery, bounded.jobId, { status: 'succeeded', leaseToken: verification.leaseToken, usage: { inputTokens: 65, outputTokens: 0, usageSource: 'provider-reported' } });
+    assert.equal(claimAgentJob(verifyPreservesRecovery, recoverable.jobId).status, 'running', 'the protected recovery reserve remains available to a retry');
+  } finally { fs.rmSync(verifyPreservesRecovery, { recursive: true, force: true }); }
+  const verifyRetryRecovery = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-verify-retry-recovery-'));
+  try {
+    const state = { runId: 'verify-retry-recovery', revision: 1, track: 'greenfield', scope: 'standard', gates: {}, artifacts: {} };
+    fs.writeFileSync(path.join(verifyRetryRecovery, 'state.json'), JSON.stringify(state)); initializeLedger(verifyRetryRecovery, state, 'budget-test');
+    configureRunTokenBudget(verifyRetryRecovery, { limit: 100, verificationReserve: 20, recoveryReserve: 30 });
+    recordObservedTokenUsage(verifyRetryRecovery, { stage: 'gate1', observationKey: 'verify_retry_fixture_0001', inputTokens: 50, outputTokens: 0, usageSource: 'provider-reported' });
+    registerAgent(verifyRetryRecovery, { agentId: 'verifier', vocation: 'review', stage: 'verify' });
+    const job = enqueueAgentJob(verifyRetryRecovery, { agentId: 'verifier', stage: 'verify', inputHash: 'verify', payload: { tokenBudget: 20 } });
+    const first = claimAgentJob(verifyRetryRecovery, job.jobId);
+    settleAgentJob(verifyRetryRecovery, job.jobId, { status: 'failed', leaseToken: first.leaseToken, retryDelayMs: 0, usage: { inputTokens: 10, outputTokens: 0, usageSource: 'provider-reported' } });
+    const retry = claimAgentJob(verifyRetryRecovery, job.jobId);
+    assert.equal(retry.status, 'running', 'verification retries may use recovery reserve while protecting remaining verification reserve');
+    assert.equal(retry.runBudget.remainingVerificationReserve, 10);
+    assert.equal(retry.runBudget.verificationStageReserved, 20); assert.equal(retry.runBudget.verificationReserved, 0); assert.equal(retry.runBudget.recoveryReserved, 20);
+    const duringMetrics = readRunMetrics(verifyRetryRecovery).tokens.runBudget;
+    assert.equal(duringMetrics.verificationStageReserved, 20); assert.equal(duringMetrics.recoveryReserved, 20);
+    settleAgentJob(verifyRetryRecovery, job.jobId, { status: 'succeeded', leaseToken: retry.leaseToken });
+    const unknown = agentRuntimeStatus(verifyRetryRecovery).runBudget, unknownMetrics = readRunMetrics(verifyRetryRecovery).tokens.runBudget;
+    assert.equal(unknown.unknownAttempts.recoveryHeld, 20); assert.equal(unknown.unknownAttempts.verificationHeld, 0);
+    assert.equal(unknown.remainingRecoveryReserve, 10); assert.equal(unknown.remainingVerificationReserve, 10);
+    assert.deepEqual(unknownMetrics.unknownAttempts, unknown.unknownAttempts);
+    reconcileAgentAttemptUsage(verifyRetryRecovery, { jobId: job.jobId, attempt: 2, inputTokens: 20, outputTokens: 0, usageSource: 'provider-reported', evidence: 'verification retry fixture' });
+    const ledger = agentRuntimeStatus(verifyRetryRecovery).runBudget, metrics = readRunMetrics(verifyRetryRecovery).tokens.runBudget;
+    assert.equal(ledger.recoveryUsed, 20); assert.equal(ledger.verificationStageUsed, 30); assert.equal(ledger.remainingVerificationReserve, 10); assert.equal(ledger.remainingRecoveryReserve, 10);
+    for (const key of ['verificationUsed', 'verificationStageUsed', 'verificationStageReserved', 'recoveryUsed', 'reportedAvailable', 'admissionAvailable', 'remainingRecoveryReserve', 'remainingVerificationReserve']) assert.equal(metrics[key], ledger[key], `metrics and ledger must agree on ${key}`);
+  } finally { fs.rmSync(verifyRetryRecovery, { recursive: true, force: true }); }
   const repair = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-run-budget-repair-'));
   try {
     configureRunTokenBudget(repair, { limit: 120, verificationReserve: 20, recoveryReserve: 20 });

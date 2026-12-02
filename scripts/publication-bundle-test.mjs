@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { inspectPublicationBundle, preparePublicationBundle, publicationBundleHash, restorePublicationBundle } from './publication-bundle.mjs';
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-publication-bundle-'));
+try {
+  fs.mkdirSync(path.join(root, 'journal'));
+  fs.writeFileSync(path.join(root, 'code-reference.json'), 'old-reference');
+  fs.writeFileSync(path.join(root, 'page-skeleton.json'), 'old-skeleton');
+  const entries = [{ reference: 'code-reference.json', content: Buffer.from('new-reference') }, { reference: 'page-skeleton.json', content: Buffer.from('new-skeleton') }, { reference: 'new-derived.json', content: Buffer.from('new-derived') }];
+  preparePublicationBundle(root, 'journal', entries);
+  const manifestHash = publicationBundleHash(fs.readFileSync(path.join(root, 'journal/bundle.json')));
+  fs.writeFileSync(path.join(root, 'code-reference.json'), 'new-reference');
+  fs.writeFileSync(path.join(root, 'new-derived.json'), 'new-derived');
+  assert.deepEqual(inspectPublicationBundle(root, 'journal', manifestHash).entries.map(item => item.currentHash), [publicationBundleHash(Buffer.from('new-reference')), publicationBundleHash(Buffer.from('old-skeleton')), publicationBundleHash(Buffer.from('new-derived'))]);
+  fs.writeFileSync(path.join(root, 'page-skeleton.json'), 'independent edit');
+  assert.throws(() => restorePublicationBundle(root, 'journal', manifestHash), /changed independently/);
+  assert.equal(fs.readFileSync(path.join(root, 'code-reference.json'), 'utf8'), 'new-reference', 'all entries must be checked before changing any target');
+  fs.writeFileSync(path.join(root, 'page-skeleton.json'), 'old-skeleton');
+  restorePublicationBundle(root, 'journal', manifestHash);
+  assert.equal(fs.readFileSync(path.join(root, 'code-reference.json'), 'utf8'), 'old-reference');
+  assert.equal(fs.readFileSync(path.join(root, 'page-skeleton.json'), 'utf8'), 'old-skeleton');
+  assert.equal(fs.existsSync(path.join(root, 'new-derived.json')), false);
+  restorePublicationBundle(root, 'journal', manifestHash);
+  fs.renameSync(path.join(root, 'journal/old-0.bin'), path.join(root, 'journal/old-0.saved'));fs.symlinkSync('/etc/hosts', path.join(root, 'journal/old-0.bin'));
+  assert.throws(() => inspectPublicationBundle(root, 'journal', manifestHash), /unsafe/);
+  fs.unlinkSync(path.join(root, 'journal/old-0.bin'));fs.renameSync(path.join(root, 'journal/old-0.saved'), path.join(root, 'journal/old-0.bin'));
+  fs.appendFileSync(path.join(root, 'journal/old-0.bin'), 'tamper');
+  assert.throws(() => inspectPublicationBundle(root, 'journal', manifestHash), /old bundle object changed/);
+  fs.mkdirSync(path.join(root, 'unsafe')); fs.symlinkSync('/tmp', path.join(root, 'unsafe/link'));
+  assert.throws(() => preparePublicationBundle(root, 'unsafe', [{ reference: 'unsafe/link/escape', content: Buffer.from('x') }]), /escapes the Run/);
+  console.log(JSON.stringify({ status: 'passed', coverage: 'bounded multi-file preflight, partial rollback, retry, tamper and symlink refusal' }));
+} finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Real 4.44.1 Core and browser execution; role results and confirmations are fixtures.
+// Older Core and real browser execution; role results and confirmations are fixtures.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const candidate = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), legacy = process.env.APEX_LEGACY_CORE;
 if (!legacy || !fs.existsSync(path.join(legacy, 'manifest.yaml'))) throw new Error('APEX_LEGACY_CORE must identify the previous Core');
+const legacyVersion = fs.readFileSync(path.join(legacy, 'manifest.yaml'), 'utf8').match(/^version:\s*([^\s]+)/m)?.[1];
+if (!legacyVersion) throw new Error('previous Core manifest has no version');
 const root = fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : os.tmpdir(), 'apex-old-existing-'));
 const home = path.join(root, 'home'), core = path.join(home, 'apex/APEX'), sourceHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const filter = file => !['.git', 'node_modules', '.DS_Store'].includes(path.basename(file));
@@ -24,7 +26,7 @@ try {
     let upgraded=route(['status',project,id,session]);assert.equal(upgraded.executionDirective.currentStep.id,'inspect-legacy-code-reference');assert.ok(!upgraded.allowedActions.includes('revoke_visual'));
     try{fs.appendFileSync(approvalFile,'tamper');const s=route(['status',project,id,session]);assert.equal(s.executionDirective?.blockingOperation?.category,'legacy-baseline-unverified');assert.ok(!s.allowedActions.includes('revoke_visual'));}finally{fs.writeFileSync(approvalFile,approvalBefore)}
     const originalSource=fs.readFileSync(path.join(project,'index.html'));
-    try{fs.appendFileSync(path.join(project,'index.html'),'<!-- changed -->');const s=route(['status',project,id,session]);assert.equal(s.executionDirective.blockingOperation?.category,'legacy-baseline-unverified');}finally{fs.writeFileSync(path.join(project,'index.html'),originalSource)}
+    try{fs.appendFileSync(path.join(project,'index.html'),'<!-- changed -->');const s=route(['status',project,id,session]);assert.equal(s.executionDirective.currentStep.id,'rebaseline-existing-source');assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);}finally{fs.writeFileSync(path.join(project,'index.html'),originalSource)}
     upgraded=route(['status',project,id,session]);const input=upgraded.executionDirective.currentStep.legacyInspectionScope;assert.ok(input);
     const scopeCollision=put(input.path,{routes:['/wrong'],codeEntrypoints:input.codeEntrypoints}), collisionBytes=fs.readFileSync(scopeCollision);
     try{const s=route(['status',project,id,session]);assert.equal(s.executionDirective.blockingOperation?.category,'legacy-baseline-unverified');assert.deepEqual(fs.readFileSync(scopeCollision),collisionBytes);}finally{fs.unlinkSync(scopeCollision)}
@@ -42,6 +44,9 @@ try {
     while(!fs.existsSync(readyMarker)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
     assert.ok(fs.existsSync(readyMarker));assert.equal(route(['status',project,id,session]).executionDirective.currentStep.id,'prebaseline-operation-wait');
     assert.equal(await inspectionDone,0,inspectErr||inspectOut);const inspection=JSON.parse(inspectOut);
+    if(process.env.APEX_TEST_LEGACY_COMPACT_DEPENDENCY==='1'){
+      const next=route(['status',project,id,session]);const diagnostic=(await import(path.join(core,'scripts/existing-import-inspection.mjs'))).currentImportInspection(dir,project,path.relative(dir,inspection.inspection));const legacyDiagnostic=(await import(path.join(core,'scripts/legacy-existing-inspection.mjs'))).legacyExistingInspection(dir,JSON.parse(fs.readFileSync(path.join(dir,'state.json'))));assert.equal(next.executionDirective.currentStep.id,'rebaseline-existing-source',JSON.stringify({diagnostic,legacyDiagnostic,next:next.nextRequiredAction,directive:next.executionDirective}));for(let repeat=0;repeat<5;repeat++){const again=route(['status',project,id,session]);assert.equal(again.executionDirective.currentStep.id,'rebaseline-existing-source',JSON.stringify({diagnostic,legacyDiagnostic,repeat,directive:again.executionDirective}));}assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);assert.deepEqual(fs.readFileSync(path.join(dir,'code-reference.json')),oldRef);const ledger=await import(path.join(core,'scripts/run-ledger.mjs'));ledger.registerAgent(dir,{agentId:'old-prebaseline-fixture',vocation:'codebase-onboarding-engineer',stage:'prebaseline'});const oldJob=ledger.enqueueAgentJob(dir,{agentId:'old-prebaseline-fixture',stage:'prebaseline',inputHash:'sha256:legacy-fixture',payload:{inspection:path.relative(dir,inspection.inspection)}});const reauth=route(['authorize',project,id,session,'collect_existing_baseline']);const result=run('apex-router.mjs',['transition',project,id,session,reauth.authorizationRef,'rebaseline-existing-runtime']);assert.equal(result.status,0,result.stderr||result.stdout);assert.equal(ledger.agentRuntimeStatus(dir,oldJob.jobId).jobs[0].status,'cancelled','queued review for the old inspection must be superseded');assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);const restarted=route(['status',project,id,session]);assert.equal(restarted.integrity.status,'consistent',JSON.stringify({restarted}));assert.equal(restarted.nextRequiredAction,'collect_existing_baseline',JSON.stringify({restarted}));const restartedState=JSON.parse(fs.readFileSync(path.join(dir,'state.json')));assert.notEqual(restartedState.locks.visualPlanApproved,true);assert.equal(restartedState.artifacts.unresolvedImportInspection,null,'old dependency inspection must not remain current');ok(action('project-intake.mjs',['scan',dir,project]),'rescan after omitted dependency');ok(action('existing-code-reference.mjs',['capture',dir,project,scope]),'capture complete expanded baseline');const rebuilt=JSON.parse(fs.readFileSync(path.join(dir,'code-reference.json')));assert.ok(rebuilt.files.some(item=>item.path==='legacy-hidden.js'),'new baseline must include the previously omitted dependency');assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);throw new Error('LEGACY_EXPECTED_COMPACT_DEPENDENCY_REBASELINE');
+    }
     if(process.env.APEX_TEST_LEGACY_OLD_INSPECTION==='1'){
       fs.writeFileSync(scannerFile,scannerOriginal);assert.equal(JSON.parse(fs.readFileSync(inspection.inspection)).unresolvedResources,undefined);
       const stale=route(['status',project,id,session]);assert.equal(stale.executionDirective.currentStep.id,'inspect-legacy-code-reference');
@@ -53,14 +58,14 @@ try {
       fs.writeFileSync(path.join(project,'missing-legacy-module.js'),'module.exports = {};' );
       const repaired=route(['status',project,id,session]);assert.equal(repaired.executionDirective.currentStep.id,'inspect-legacy-code-reference');
       const retried=ok(action('existing-code-reference.mjs',['inspect-imports',dir,project,inspectionScope]),'reinspect changed dependency');assert.equal(retried.unresolvedCount,0);
-      const ready=route(['status',project,id,session]);assert.equal(ready.nextRequiredAction,'generate_visual');assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);throw new Error('LEGACY_EXPECTED_UNRESOLVED_RECOVERY');
+      const ready=route(['status',project,id,session]);assert.equal(ready.executionDirective.currentStep.id,'rebaseline-existing-source',JSON.stringify(ready.executionDirective));assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);throw new Error('LEGACY_EXPECTED_UNRESOLVED_RECOVERY');
     }
     if(process.env.APEX_TEST_LEGACY_MISSING_RESOURCE==='1'){
       assert.ok(JSON.parse(fs.readFileSync(inspection.inspection)).unresolvedResources.length>0);const blocked=route(['status',project,id,session]);assert.equal(blocked.executionDirective.blockingOperation?.category,'legacy-baseline-unverified');assert.notEqual(blocked.nextRequiredAction,'generate_visual');
       fs.mkdirSync(path.join(project,'public'),{recursive:true});fs.writeFileSync(path.join(project,'public/missing-legacy.png'),'fixture');
       const repaired=route(['status',project,id,session]);assert.equal(repaired.executionDirective.currentStep.id,'inspect-legacy-code-reference');
       const retried=ok(action('existing-code-reference.mjs',['inspect-imports',dir,project,inspectionScope]),'reinspect changed resource');assert.equal(JSON.parse(fs.readFileSync(retried.inspection)).unresolvedResources.length,0);
-      const ready=route(['status',project,id,session]);assert.equal(ready.nextRequiredAction,'generate_visual');assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);throw new Error('LEGACY_EXPECTED_RESOURCE_RECOVERY');
+      const ready=route(['status',project,id,session]);assert.equal(ready.executionDirective.currentStep.id,'rebaseline-existing-source',JSON.stringify(ready.executionDirective));assert.deepEqual(fs.readFileSync(approvalFile),approvalBefore);throw new Error('LEGACY_EXPECTED_RESOURCE_RECOVERY');
     }
     assert.equal(inspection.unresolvedCount,0);
     const scopeBytes=fs.readFileSync(inspectionScope);
@@ -74,6 +79,16 @@ try {
   const updatedSource = fs.readFileSync(path.join(candidate, 'scripts/sitewide-plan-browser-test.mjs'), 'utf8');
   assert.equal(updatedSource.split(marker).length, 2, 'candidate continuation point must be unique');
   let legacyPrefix = source.slice(0, source.indexOf(marker) + marker.length).replaceAll("inputTokens:0,outputTokens:0,usageSource:'unknown'", "inputTokens:100,outputTokens:50,usageSource:'estimated'");
+  if (process.env.APEX_TEST_LEGACY_V5_INSPECTION === '1') {
+    const captureMarker = 'const capturedCode=JSON.parse';
+    assert.equal(legacyPrefix.split(captureMarker).length, 2);
+    legacyPrefix = legacyPrefix.replace(captureMarker, "ok(action('existing-code-reference.mjs',['inspect-imports',dir,project,scope]),'prior v5 inspection');const capturedCode=JSON.parse");
+  }
+  if (process.env.APEX_TEST_LEGACY_COMPACT_DEPENDENCY === '1') {
+    const serverMarker = ' server=spawn(process.execPath,';
+    assert.equal(legacyPrefix.split(serverMarker).length, 2);
+    legacyPrefix = legacyPrefix.replace(serverMarker, ` fs.appendFileSync(path.join(project,'logic.js'),"\\nif(false){require('./legacy-extra.js')}\\n"); fs.writeFileSync(path.join(project,'legacy-extra.js'),"export{x}from'./legacy-hidden.js';"); fs.writeFileSync(path.join(project,'legacy-hidden.js'),"export const x=1;");\n` + serverMarker);
+  }
   if (process.env.APEX_TEST_LEGACY_UNRESOLVED === '1') {
     const serverMarker = ' server=spawn(process.execPath,';
     assert.equal(legacyPrefix.split(serverMarker).length, 2);
@@ -97,17 +112,20 @@ try {
   candidateContinuation = candidateContinuation.replace(gate3Marker, gate3Marker + postGateChecks);
   fs.writeFileSync(file, legacyPrefix + injection + candidateContinuation);
   const result = spawnSync(process.execPath, [file], { env: { ...process.env, CODEX_HOME: home, APEX_CANDIDATE_CORE: candidate }, encoding: 'utf8', timeout: 900000, maxBuffer: 8 * 1024 * 1024 });
-  if (process.env.APEX_TEST_LEGACY_OLD_INSPECTION === '1') {
-    if (result.status === 0 || !(result.stderr || '').includes('LEGACY_EXPECTED_OLD_INSPECTION_RECOVERY')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
-    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: older import inspection receives one resource-coverage refresh', legacy: '4.44.1' }));
+  if (process.env.APEX_TEST_LEGACY_COMPACT_DEPENDENCY === '1') {
+    if (result.status === 0 || !/^Error: LEGACY_EXPECTED_COMPACT_DEPENDENCY_REBASELINE$/m.test(result.stderr || '')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
+    console.log(JSON.stringify({ status: 'passed', scope: 'older confirmed snapshot with omitted compact dependency triggers consistent controlled rebaseline while preserving original approval' }));
+  } else if (process.env.APEX_TEST_LEGACY_OLD_INSPECTION === '1') {
+    if (result.status === 0 || !/^Error: LEGACY_EXPECTED_OLD_INSPECTION_RECOVERY$/m.test(result.stderr || '')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
+    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: older import inspection receives one resource-coverage refresh', legacy: legacyVersion }));
   } else if (process.env.APEX_TEST_LEGACY_MISSING_RESOURCE === '1') {
-    if (result.status === 0 || !(result.stderr || '').includes('LEGACY_EXPECTED_RESOURCE_RECOVERY')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
-    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: missing resource blocks, changed candidate recovers, visual approval preserved', legacy: '4.44.1' }));
+    if (result.status === 0 || !/^Error: LEGACY_EXPECTED_RESOURCE_RECOVERY$/m.test(result.stderr || '')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
+    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: missing resource blocks, repaired candidate requires rebaseline and preserves historical approval', legacy: legacyVersion }));
   } else if (process.env.APEX_TEST_LEGACY_UNRESOLVED === '1') {
-    if (result.status === 0 || !(result.stderr || '').includes('LEGACY_EXPECTED_UNRESOLVED_RECOVERY')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
-    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: unresolved import blocks, changed candidate recovers, visual approval preserved', legacy: '4.44.1' }));
+    if (result.status === 0 || !/^Error: LEGACY_EXPECTED_UNRESOLVED_RECOVERY$/m.test(result.stderr || '')) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
+    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site: unresolved import blocks, repaired candidate requires rebaseline and preserves historical approval', legacy: legacyVersion }));
   } else {
     if (result.status !== 0) throw new Error((result.stderr || result.stdout || result.error?.message || '').slice(-5000));
-    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site and browser; preserved visual approval, supplementary import inspection, tamper/source drift, Demo, implementation and synthetic-role Gate 3', legacy: '4.44.1' }));
+    console.log(JSON.stringify({ status: 'passed', scope: 'real legacy Existing site and browser; preserved visual approval, supplementary import inspection, tamper/source drift, Demo, implementation and synthetic-role Gate 3', legacy: legacyVersion }));
   }
 } finally { fs.rmSync(root, { recursive: true, force: true }); }

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { commitRunState, readRunStateForUpdate } from './run-ledger.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
+import { prepareReferencePublication, referencePublicationCommitEvent } from './reference-publication-recovery.mjs';
 import { canonicalApexRoot } from './apex-paths.mjs';
 /** Freezes the complete code closure for the Existing change scope, not the entire site. */
 import fs from 'node:fs';
@@ -8,14 +10,17 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
-import { newlyAvailableConfigs, newlyAvailableResources, newlyPreferredImports } from './existing-resource-freshness.mjs';
-import { codePositions, embeddedScriptPositions, unresolvedFailure, unresolvedSnapshot, currentImportInspection, requirementRevisionState } from './existing-import-inspection.mjs';
+import { accessibleStat, newlyAvailableConfigs, newlyAvailableResources, newlyPreferredImports } from './existing-resource-freshness.mjs';
+import { literalImportMatches, unresolvedFailure, unresolvedSnapshot, currentImportInspection, requirementRevisionState } from './existing-import-inspection.mjs';
 import { legacyExistingSnapshotInputs } from './legacy-existing-inspection.mjs';
+import { nestedViteSourceCandidate } from './nested-vite-resource.mjs';
+import { markupAttribute, markupResourceTags, markupSrcset } from './markup-resource-tags.mjs';
+import { collectReviewedImportExceptions } from './reviewed-import-exceptions.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ignored = new Set(['.git', '.apex', 'node_modules', 'dist', 'build', 'coverage', '.next', '.nuxt', 'vendor', 'target']);
 const extensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.css', '.scss', '.sass', '.less', '.html', '.htm', '.json', '.yaml', '.yml'];
-const CAPTURE_VERSION = '16';
+const CAPTURE_VERSION = '24';
 function die(message) { console.error(`Existing code reference failed: ${message}`); process.exit(1); }
 function write(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`); }
 function sha(content) { return `sha256:${crypto.createHash('sha256').update(content).digest('hex')}`; }
@@ -84,7 +89,11 @@ function resolveImport(projectRoot, from, specifier, inspectedCandidates = null)
           inspectedCandidates.set(relative, real !== realProjectRoot && inside(realProjectRoot, real) ? 'not-file' : 'outside-project');
         }
       } catch (error) {
-        if (inspectedCandidates && candidate !== projectRoot) inspectedCandidates.set(relative, ['ENOENT', 'ENOTDIR'].includes(error.code) ? 'absent' : `unavailable:${error.code || 'unknown'}`);
+        // A higher-priority candidate that cannot be inspected is not known
+        // to be absent. Falling through to a lower-priority file would freeze
+        // the wrong dependency and falsely mark the closure complete.
+        if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+        if (inspectedCandidates && candidate !== projectRoot) inspectedCandidates.set(relative, 'absent');
       }
       if (candidate !== projectRoot) earlierCandidates.push(candidate);
     }
@@ -94,30 +103,12 @@ function resolveImport(projectRoot, from, specifier, inspectedCandidates = null)
 function imports(projectRoot, file, content, sourceBytes) {
   const found = new Set();
   let sourceState;
-  const inspectCode = /\.(?:[cm]?[jt]sx?)$/i.test(file);
-  const positions = inspectCode ? codePositions(content) : /\.(?:vue|svelte|html?)$/i.test(file) ? embeddedScriptPositions(content) : null;
-  // Keep the static forms separate from require()/dynamic import().  The old
-  // optional "from" group could consume `import` and then fail at a named
-  // binding (`import { App } from ...`), silently producing an incomplete
-  // Existing closure.  A missed dependency is worse than a conservative
-  // closure because it makes later scope protection and regression evidence
-  // claim coverage they do not have.
-  const patterns = [
-    /\b(?:import|export)\s+(?:[\w*$\s{},]+\s+from\s+)?['"]([^'"]+)['"]/g,
-    /(?<![\w$.])(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g
-  ];
-  for (const [index, pattern] of patterns.entries()) for (const match of content.matchAll(pattern)) {
-    // Do not resolve or traverse examples in comments, strings or markup.
-    // Checking only the unresolved case still followed an existing file named
-    // in an example, pulling its unrelated dependency graph into the scope.
-    if (positions && !positions[match.index]) continue;
-    let preceding = match.index - 1;
-    if (index === 1 && (!positions || positions[match.index])) { while (preceding >= 0 && (/\s/.test(content[preceding]) || (positions && !positions[preceding]))) preceding--; if (content[preceding] === '.') continue; }
+  for (const match of literalImportMatches(file, content)) {
     const candidates = new Map();
-    const target = resolveImport(projectRoot, file, match[1], candidates);
+    const target = resolveImport(projectRoot, file, match.reference, candidates);
     if (target) found.add(target);
-    else if (positions?.[match.index] && /^(?:\.\/|\.\.\/)/.test(match[1])) {
-      const source = rel(projectRoot, file), reference = match[1];
+    else if (match.codePosition && /^(?:\.\/|\.\.\/)/.test(match.reference)) {
+      const source = rel(projectRoot, file), reference = match.reference;
       sourceState ||= `file:${sha(sourceBytes).slice('sha256:'.length)}`;
       unresolvedImports.set(JSON.stringify([source, reference]), { source, reference, sourceState, candidates: [...candidates].map(([path, state]) => ({ path, state })) });
       if (isInspection && unresolvedImports.size > 10000) die('unresolved import inspection exceeds the 10000-reference limit');
@@ -128,8 +119,9 @@ function imports(projectRoot, file, content, sourceBytes) {
   const localReference = (value, context) => {
     const clean = value.split(/[?#]/, 1)[0];
     if (!clean || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(clean)) return;
-    const targets = clean.startsWith('/') ? [path.resolve(projectRoot, `.${clean}`), ...publicRoots.map(root => path.resolve(root, `.${clean}`))] : [path.resolve(path.dirname(file), clean)];
-    const local = targets.filter(candidate => inside(projectRoot, candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+    const nestedVite = context === 'script-src' ? nestedViteSourceCandidate(projectRoot, rel(projectRoot, file), value) : null;
+    const targets = clean.startsWith('/') ? [path.resolve(projectRoot, `.${clean}`), ...(nestedVite ? [path.resolve(projectRoot, nestedVite)] : []), ...publicRoots.map(root => path.resolve(root, `.${clean}`))] : [path.resolve(path.dirname(file), clean)];
+    const local = targets.filter(candidate => inside(projectRoot, candidate) && accessibleStat(candidate)?.isFile());
     const alias = !clean.startsWith('.') && !clean.startsWith('/') ? resolveImport(projectRoot, file, clean) : null;
     if (local.length || alias) { for (const target of local) found.add(target); if (alias) found.add(alias); }
     else {
@@ -140,12 +132,13 @@ function imports(projectRoot, file, content, sourceBytes) {
     }
   };
   if (/\.(?:html?|vue|svelte)$/i.test(file)) {
-    for (const match of content.matchAll(/<(link|script|img|source|video|audio)\b[^>]*>/gi)) {
-      const tag = match[0], type = match[1].toLowerCase(), attribute = type === 'link' ? 'href' : 'src';
-      if (type === 'link' && !/\brel\s*=\s*["'][^"']*\b(?:stylesheet|icon|preload)\b/i.test(tag)) continue;
-      const source = tag.match(new RegExp(`(?:^|\\s)${attribute}\\s*=\\s*["']([^"']+)["']`, 'i'));
-      if (source) localReference(source[1], `${type}-${attribute}`);
-      if (type === 'video') { const poster = tag.match(/(?:^|\s)poster\s*=\s*["']([^"']+)["']/i); if (poster) localReference(poster[1], 'video-poster'); }
+    for (const { tag, type } of markupResourceTags(content)) {
+      const attribute = type === 'link' ? 'href' : 'src';
+      if (type === 'link' && !String(markupAttribute(tag, 'rel') || '').toLowerCase().split(/\s+/).some(value => ['stylesheet', 'icon', 'preload'].includes(value))) continue;
+      const source = markupAttribute(tag, attribute);
+      if (source) localReference(source, `${type}-${attribute}`);
+      if (type === 'img' || type === 'source') for (const candidate of markupSrcset(markupAttribute(tag, 'srcset') || '')) localReference(candidate, `${type}-srcset`);
+      if (type === 'video') { const poster = markupAttribute(tag, 'poster'); if (poster) localReference(poster, 'video-poster'); }
     }
   }
   if (/\.(?:css|scss|sass|less|vue|svelte)$/i.test(file)) for (const match of content.matchAll(/@import\s+(?:url\(\s*)?["']([^"']+)["']/gi)) localReference(match[1], 'css-import');
@@ -173,9 +166,12 @@ if (isInspection) {
   catch { die('import inspection scope input must be a Run-local file'); }
 }
 const scopeBytes = fs.readFileSync(scopePath); const scope = JSON.parse(scopeBytes.toString('utf8'));
+const reviewedStep = command === 'capture' && routerSnapshot.executionDirective?.currentStep?.id === 'prebaseline-reviewed-capture' ? routerSnapshot.executionDirective.currentStep : null;
+if (reviewedStep && (fs.realpathSync(scopePath) !== fs.realpathSync(path.resolve(runDir, reviewedStep.reviewedImportScope?.reference || '')) || sha(scopeBytes) !== reviewedStep.reviewedImportScope?.sha256)) die('reviewed import capture must use the original bound scope');
 const requirementRevision = isInspection ? { observed: requirementRevisionState(runDir), authorized: process.env.APEX_ROUTER_INSPECTION_REVISION_STATE || 'unavailable:missing-authorization' } : null;
 if (fs.realpathSync(apexRoot) !== fs.realpathSync(canonicalApexRoot)) die(`APEX must run from canonical root: ${canonicalApexRoot}`);
 const stateFile = path.join(runDir, 'state.json'); const { state, expectedStateHash } = readRunStateForUpdate(runDir); if (state.track !== 'existing') die('code reference is only valid for Existing runs');
+if (command === 'capture' && state.locks?.visualPlanApproved) die('approved Existing code reference cannot be overwritten; preserve it and use supplemental evidence');
 let snapshotInputs = null, snapshotDirectory = null;
 if (snapshotMode) {
   snapshotInputs = legacyExistingSnapshotInputs(runDir, state);
@@ -273,9 +269,10 @@ if (command === 'capture' && fs.existsSync(priorReferenceFile) && fs.existsSync(
     const prior = JSON.parse(fs.readFileSync(priorReferenceFile, 'utf8')); const index = JSON.parse(fs.readFileSync(integrityIndexFile, 'utf8'));
     const requestedEntries = entries.map(entry => rel(projectRoot, entry)).sort(); const indexedEntries = (index.entrypoints || []).slice().sort();
     const scopeHash = sha(Buffer.from(JSON.stringify({ routes: scope.routes || [], entrypoints: requestedEntries, configHash, publicRoots })));
-    const unchanged = prior.complete === true && index.captureVersion === CAPTURE_VERSION && index.scopeHash === scopeHash && JSON.stringify(requestedEntries) === JSON.stringify(indexedEntries) && (index.files || []).length === (prior.files || []).length && (index.files || []).every(item => sameFingerprint(item.sourceFingerprint, path.join(projectRoot, item.path)) && sameFingerprint(item.copyFingerprint, path.join(runDir, item.copyPath))) && Array.isArray(index.missingCandidates) && index.missingCandidates.every(file => !fs.existsSync(path.join(projectRoot, file))) && Array.isArray(prior.absentConfigCandidates) && newlyAvailableConfigs(prior, projectRoot).length === 0 && Array.isArray(prior.absentImportCandidates) && newlyPreferredImports(prior, projectRoot).length === 0;
+    const priorFiles = new Map((prior.files || []).map(item => [item.path, item]));
+    const unchanged = !reviewedStep && !prior.reviewedImportExceptions && prior.complete === true && index.sourceTreeHash === prior.sourceTreeHash && priorFiles.size === (prior.files || []).length && new Set((index.files || []).map(item => item.path)).size === priorFiles.size && (index.files || []).every(item => { const original = priorFiles.get(item.path); return original && original.copyPath === item.copyPath && original.sha256 === item.sha256; }) && index.captureVersion === CAPTURE_VERSION && index.scopeHash === scopeHash && JSON.stringify(requestedEntries) === JSON.stringify(indexedEntries) && (index.files || []).length === (prior.files || []).length && (index.files || []).every(item => sameFingerprint(item.sourceFingerprint, path.join(projectRoot, item.path)) && sameFingerprint(item.copyFingerprint, path.join(runDir, item.copyPath))) && Array.isArray(index.missingCandidates) && index.missingCandidates.every(file => !accessibleStat(path.join(projectRoot, file))) && Array.isArray(prior.absentConfigCandidates) && newlyAvailableConfigs(prior, projectRoot).length === 0 && Array.isArray(prior.absentImportCandidates) && newlyPreferredImports(prior, projectRoot).length === 0;
     if (unchanged) {
-      state.artifacts.codeReference = 'code-reference.json'; state.artifacts.pageSkeleton = 'page-skeleton.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'existing-code-reference-state-update', expectedStateHash });
+      withBaselineApprovalLock(runDir, () => { const current = readRunStateForUpdate(runDir); if (current.state.locks?.visualPlanApproved || current.expectedStateHash !== expectedStateHash) die('run state changed before Existing code reference publication'); state.artifacts.codeReference = 'code-reference.json'; state.artifacts.pageSkeleton = 'page-skeleton.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'existing-code-reference-state-update', expectedStateHash }); });
       console.log(JSON.stringify({ codeReference: priorReferenceFile, pageSkeleton: path.join(runDir, 'page-skeleton.json'), complete: true, reused: true, sourceFileCount: prior.sourceFileCount, totalBytes: prior.totalBytes, sourceTreeHash: prior.sourceTreeHash }));
       process.exit(0);
     }
@@ -301,7 +298,7 @@ if (isInspection) {
     const current = legacyExistingSnapshotInputs(runDir, state);
     if (!current.ready || JSON.stringify({ reference: current.reference, scope: current.scope, implementationMap: current.implementationMap }) !== JSON.stringify({ reference: snapshotInputs.reference, scope: snapshotInputs.scope, implementationMap: snapshotInputs.implementationMap })) observationDrift = 'detected';
   }
-  const inspection = { schemaVersion: '1.0', status: 'unverified', observationDrift, projectRoot: snapshotMode ? actualProjectRoot : projectRoot, ...(snapshotMode ? { sourceMode: 'legacy-frozen-snapshot', legacySnapshot: { reference: snapshotInputs.reference, scope: snapshotInputs.scope, implementationMap: snapshotInputs.implementationMap } } : {}), requirementRevision, scope: { routes: scope.routes, entrypoints: entries.map(entry => rel(projectRoot, entry)).sort(), inputReference: rel(fs.realpathSync(runDir), scopePath), inputSha256: sha(scopeBytes), authorizedInputSha256: process.env.APEX_ROUTER_INSPECTION_SCOPE_SHA256 || 'unavailable' }, scanner: 'literal-relative-script-v5', sourceObservations: sourceObservations.sort((a, b) => a.path.localeCompare(b.path)), configurationObservations, absentConfigCandidates: [...absentConfigCandidates].sort(), absentImportCandidates: [...absentImportCandidates].sort(), unresolvedImports: missing, unresolvedResources: [...missingResources.values()], limitations: ['partial-static-analysis', 'computed-paths-and-build-plugins-not-verified', 'no-drift-detected-is-not-an-atomic-snapshot', 'not-a-review-or-permission-to-proceed'] };
+  const inspection = { schemaVersion: '1.0', status: 'unverified', observationDrift, projectRoot: snapshotMode ? actualProjectRoot : projectRoot, ...(snapshotMode ? { sourceMode: 'legacy-frozen-snapshot', legacySnapshot: { reference: snapshotInputs.reference, scope: snapshotInputs.scope, implementationMap: snapshotInputs.implementationMap } } : {}), requirementRevision, scope: { routes: scope.routes, entrypoints: entries.map(entry => rel(projectRoot, entry)).sort(), inputReference: rel(fs.realpathSync(runDir), scopePath), inputSha256: sha(scopeBytes), authorizedInputSha256: process.env.APEX_ROUTER_INSPECTION_SCOPE_SHA256 || 'unavailable' }, scanner: 'literal-relative-script-v9', sourceObservations: sourceObservations.sort((a, b) => a.path.localeCompare(b.path)), configurationObservations, absentConfigCandidates: [...absentConfigCandidates].sort(), absentImportCandidates: [...absentImportCandidates].sort(), unresolvedImports: missing, unresolvedResources: [...missingResources.values()], limitations: ['partial-static-analysis', 'computed-paths-and-build-plugins-not-verified', 'no-drift-detected-is-not-an-atomic-snapshot', 'not-a-review-or-permission-to-proceed'] };
   const serialized = `${JSON.stringify(inspection, null, 2)}\n`;
   if (Buffer.byteLength(serialized) > 4 * 1024 * 1024) die('unresolved import inspection exceeds the 4 MiB evidence limit');
   const inspectionHash = sha(serialized), reference = `inspections/imports-${inspectionHash.slice('sha256:'.length)}.json`, output = path.join(runDir, reference);
@@ -317,7 +314,14 @@ if (isInspection) {
   console.log(JSON.stringify({ inspection: output, sha256: inspectionHash, status: inspection.status, unresolvedCount: inspection.unresolvedImports.length, sourceCount: inspection.sourceObservations.length, reused }));
   process.exit(0);
 }
-if (unresolvedImports.size) {
+let reviewedImportExceptions = null;
+if (reviewedStep) {
+  try {
+    reviewedImportExceptions = collectReviewedImportExceptions(runDir, projectRoot, reviewedStep.independentReviewInputs);
+    if (JSON.stringify([...unresolvedImports.values()]) !== JSON.stringify(reviewedImportExceptions.imports)) throw new Error('current unresolved imports differ from the reviewed scope');
+  } catch (error) { die(`reviewed import capture failed: ${error.message}`); }
+}
+if (unresolvedImports.size && !reviewedImportExceptions) {
   console.error(unresolvedFailure([...unresolvedImports.values()]));
   die('literal local imports could not be resolved; inspect the recorded sources and project build configuration before retrying');
 }
@@ -338,10 +342,21 @@ const files = [...selected].sort((a, b) => rel(projectRoot, a).localeCompare(rel
 });
 if (!nodes.length) die('target code closure has no mappable page skeleton nodes');
 const sourceTreeHash = `sha256:${aggregate.digest('hex')}`; const skeletonPayload = { sourceTreeHash, entrypoints: entries.map(entry => rel(projectRoot, entry)), nodes }; const skeletonHash = sha(Buffer.from(JSON.stringify(skeletonPayload)));
-const reference = { schemaVersion: '3.0', capturedAt: new Date().toISOString(), projectRoot, complete: true, importInspection: 'literal-relative-script-v5', scope: { routes: scope.routes || [], entrypoints: skeletonPayload.entrypoints, mode: 'target-entrypoints-and-transitive-project-dependencies' }, sourceFileCount: files.length, totalBytes, sourceTreeHash, files, absentConfigCandidates: [...absentConfigCandidates].sort(), absentImportCandidates: [...absentImportCandidates].sort(), unresolvedResources: [...missingResources.values()], excludedDirectories: [...ignored].sort() };
+const reference = { schemaVersion: '3.0', capturedAt: new Date().toISOString(), projectRoot, complete: true, importInspection: 'literal-relative-script-v9', scope: { routes: scope.routes || [], entrypoints: skeletonPayload.entrypoints, mode: 'target-entrypoints-and-transitive-project-dependencies' }, sourceFileCount: files.length, totalBytes, sourceTreeHash, files, absentConfigCandidates: [...absentConfigCandidates].sort(), absentImportCandidates: [...absentImportCandidates].sort(), unresolvedResources: [...missingResources.values()], ...(reviewedImportExceptions ? { reviewedImportExceptions } : {}), excludedDirectories: [...ignored].sort() };
 if (!reference.scope.routes.length) die('baseline input must declare target routes');
-const output = path.join(runDir, 'code-reference.json'); const skeletonOutput = path.join(runDir, 'page-skeleton.json'); write(output, reference); write(skeletonOutput, { schemaVersion: '3.0', ...skeletonPayload, skeletonHash });
+const output = path.join(runDir, 'code-reference.json'); const skeletonOutput = path.join(runDir, 'page-skeleton.json');
+withBaselineApprovalLock(runDir, () => {
+const current = readRunStateForUpdate(runDir); if (current.state.locks?.visualPlanApproved || current.expectedStateHash !== expectedStateHash) die('run state changed before Existing code reference publication');
+if (reviewedStep) {
+  try {
+    if (sha(fs.readFileSync(scopePath)) !== sha(scopeBytes) || JSON.stringify(collectReviewedImportExceptions(runDir, projectRoot, reviewedStep.independentReviewInputs)) !== JSON.stringify(reviewedImportExceptions) || files.some(item => sha(fs.readFileSync(path.join(projectRoot, item.path))) !== item.sha256)) throw new Error('reviewed source or evidence changed during capture');
+  } catch (error) { die(`reviewed import capture failed: ${error.message}`); }
+}
+const skeleton = { schemaVersion: '3.0', ...skeletonPayload, skeletonHash };
+const publication = prepareReferencePublication(runDir, expectedStateHash, Buffer.from(`${JSON.stringify(reference, null, 2)}\n`), Buffer.from(`${JSON.stringify(skeleton, null, 2)}\n`));
+write(output, reference); write(skeletonOutput, skeleton);
 write(integrityIndexFile, { schemaVersion: '3.0', captureVersion: CAPTURE_VERSION, capturedAt: new Date().toISOString(), purpose: 'fast-path-only; Gate validation recomputes all SHA-256 values', sourceTreeHash, scopeHash: sha(Buffer.from(JSON.stringify({ routes: scope.routes || [], entrypoints: skeletonPayload.entrypoints.slice().sort(), configHash, publicRoots }))), entrypoints: skeletonPayload.entrypoints, files: integrityFiles, missingCandidates: [...new Set([...missingResources.values()].flatMap(item => item.candidates))] });
 for (const [schema, file] of [['code-reference.schema.json', output], ['page-skeleton.schema.json', skeletonOutput]]) { const result = spawnSync(process.execPath, [path.join(apexRoot, 'scripts', 'apex-validate.mjs'), 'validate', schema, file], { encoding: 'utf8' }); if (result.status !== 0) die((result.stderr || result.stdout).trim()); }
-state.artifacts.codeReference = 'code-reference.json'; state.artifacts.pageSkeleton = 'page-skeleton.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'existing-code-reference-state-update', expectedStateHash });
+state.artifacts.codeReference = 'code-reference.json'; state.artifacts.pageSkeleton = 'page-skeleton.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'existing-code-reference-state-update', expectedStateHash, event: referencePublicationCommitEvent(runDir, publication, state) });
+});
 console.log(JSON.stringify({ codeReference: output, pageSkeleton: skeletonOutput, complete: true, sourceFileCount: files.length, unresolvedResources: missingResources.size, totalBytes, sourceTreeHash, skeletonHash }));

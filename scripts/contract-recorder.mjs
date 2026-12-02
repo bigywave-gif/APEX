@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { assertAffectedOnlyPresentation } from './scope-boundary.mjs';
-import { commitRunState, readRunState } from './run-ledger.mjs';
+import { commitRunState, readRunStateForUpdate } from './run-ledger.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const validator = path.join(apexRoot, 'scripts', 'apex-validate.mjs');
@@ -52,7 +53,7 @@ const runDir = path.resolve(runArg);
 const permittedActions = command === 'gate1-presentation' ? ['record_context', 'analyze_requirement'] : command === 'site' ? 'compile_visual_bundle' : 'record_context';
 let authorizationStatus;
 try { authorizationStatus = requireRouterAction(runDir, permittedActions); } catch (error) { die(error.message); }
-const state = readRunState(runDir);
+const { state, expectedStateHash } = readRunStateForUpdate(runDir);
 function authorizedExistingScopeRecovery() {
   // Gate 1 freezes the user-approved requirement and delivery contract.  It
   // does not freeze the mechanical protected-file complement used to prove an
@@ -107,10 +108,14 @@ if (command === 'gate1-presentation') {
     try { presentationScopeValidation = assertAffectedOnlyPresentation(content, read(path.resolve(runDir, state.artifacts.changeScope)), { requireBaselineSection: true }); }
     catch (error) { die(error.message); }
   }
-  const output = path.join(runDir, 'gate1-presentation.md'); fs.writeFileSync(output, content.endsWith('\n') ? content : `${content}\n`);
+  const output = path.join(runDir, 'gate1-presentation.md');
+  withBaselineApprovalLock(runDir, () => {
+  const current = readRunStateForUpdate(runDir); if (current.expectedStateHash !== expectedStateHash || current.state.locks?.visualPlanApproved || current.state.gates?.gate1?.status === 'passed') die('run state changed before Gate 1 presentation publication');
+  fs.writeFileSync(output, content.endsWith('\n') ? content : `${content}\n`);
   const manifest = { schemaVersion: '3.0', kind: 'gate1-direction-presentation', track: state.track, presentation: 'gate1-presentation.md', presentationSha256: sha256(output), requiredSections: gate1PresentationSections, ...(presentationScopeValidation ? { presentationScopeValidation } : {}), sources, status: 'ready-for-user-confirmation' };
   write(path.join(runDir, 'gate1-presentation-manifest.json'), manifest);
-  state.artifacts.gate1Presentation = 'gate1-presentation.md'; state.artifacts.gate1PresentationManifest = 'gate1-presentation-manifest.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'gate1-presentation-recorded' });
+  state.artifacts.gate1Presentation = 'gate1-presentation.md'; state.artifacts.gate1PresentationManifest = 'gate1-presentation-manifest.json'; state.revision = Number(state.revision || 0) + 1; state.updatedAt = new Date().toISOString(); commitRunState(runDir, state, { reason: 'gate1-presentation-recorded', expectedStateHash });
+  });
   console.log(JSON.stringify({ artifact: 'gate1Presentation', path: output, manifest: path.join(runDir, 'gate1-presentation-manifest.json') })); process.exit(0);
 }
 const { target, schema, artifact } = contracts[command];
@@ -150,9 +155,13 @@ try {
   if (result.status !== 0) validationFailure = (result.stderr || result.stdout || result.error?.message || 'validator failed').trim();
 } finally { fs.rmSync(candidateDir, { recursive: true, force: true }); }
 if (validationFailure) die(validationFailure);
+withBaselineApprovalLock(runDir, () => {
+const current = readRunStateForUpdate(runDir);
+if (current.expectedStateHash !== expectedStateHash || (command !== 'site' && (current.state.locks?.visualPlanApproved || (current.state.gates?.gate1?.status === 'passed' && !scopeRecovery)))) die('run state changed before contract publication');
 write(output, value);
 state.artifacts[artifact] = target;
 state.revision = Number(state.revision || 0) + 1;
 state.updatedAt = new Date().toISOString();
-commitRunState(runDir, state, { reason: `contract-recorded:${command}` });
+commitRunState(runDir, state, { reason: `contract-recorded:${command}`, expectedStateHash });
+});
 console.log(JSON.stringify({ artifact, path: output }));

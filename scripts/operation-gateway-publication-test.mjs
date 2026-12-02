@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+if (process.platform === 'win32') { console.log(JSON.stringify({ status: 'skipped', reason: 'POSIX process-group verification required' })); process.exit(0); }
+const candidate = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'apex-gateway-publication-'));
+const home = path.join(root, 'home'), core = path.join(home, 'apex', 'APEX'), project = path.join(root, 'project');
+const filter = file => !['.git', 'node_modules', '.DS_Store'].includes(path.basename(file));
+let gateway;
+try {
+  fs.mkdirSync(path.dirname(core), { recursive: true }); fs.cpSync(candidate, core, { recursive: true, filter });
+  fs.cpSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'skills'), path.join(home, 'skills'), { recursive: true, filter }); fs.mkdirSync(project);
+  const module = path.join(core, 'scripts', 'operation-recovery.mjs'); let source = fs.readFileSync(module, 'utf8');
+  const marker = 'else fs.renameSync(temporary, file);'; assert.equal(source.split(marker).length, 2);
+  const inject = "else { if (process.env.APEX_RECEIPT_HOLD) { fs.writeFileSync(process.env.APEX_RECEIPT_HOLD, 'ready'); while (true) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } fs.renameSync(temporary, file); }";
+  fs.writeFileSync(module, source.replace(marker, inject));
+  const env = { ...process.env, CODEX_HOME: home, APEX_TEST_LEGACY_ROLE_CHAIN: '1' };
+  const invoke = (script, args) => spawnSync(process.execPath, [path.join(core, 'scripts', script), ...args], { env, encoding: 'utf8', timeout: 30000 });
+  const route = args => { const result = invoke('apex-router.mjs', args); assert.equal(result.status, 0, result.stderr || result.stdout); return JSON.parse(result.stdout); };
+  const runId = 'run', session = 'session', runDir = path.join(project, '.apex', 'runs', runId);
+  route(['intake', project, runId, 'greenfield', 'standard', 'interactive', session, '确认调用 APEX']);
+  const authorization = route(['authorize', project, runId, session, 'analyze_requirement']);
+  const hold = path.join(root, 'held');
+  gateway = spawn(process.execPath, [path.join(core, 'scripts', 'apex-action.mjs'), 'run', project, runId, session, authorization.authorizationRef, 'analyze_requirement', 'contract-recorder.mjs', 'gate1-presentation', runDir], { env: { ...env, APEX_RECEIPT_HOLD: hold }, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = ''; gateway.stderr.on('data', data => { stderr += data; });
+  const done = new Promise(resolve => gateway.once('close', (code, signal) => resolve({ code, signal })));
+  const deadline = Date.now() + 20000; while (!fs.existsSync(hold) && Date.now() < deadline && gateway.exitCode === null) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(fs.existsSync(hold), `Gateway did not reach final publication: ${stderr}`);
+  const receiptFile = path.join(runDir, 'operations', path.basename(authorization.authorizationRef));
+  const receipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8')); assert.equal(receipt.status, 'running');
+  const during = route(['status', project, runId, session]); assert.notEqual(during.executionDirective?.blockingOperation?.category, 'operation-owner-unverified');
+  gateway.kill('SIGKILL'); const result = await done; gateway = null; assert.equal(result.signal, 'SIGKILL');
+  assert.deepEqual(JSON.parse(fs.readFileSync(receiptFile, 'utf8')), receipt);
+  const after = route(['status', project, runId, session]); assert.equal(after.nextRequiredAction, 'recover');
+  const auth = route(['authorize', project, runId, session, 'recover']);
+  const recovery = invoke('apex-action.mjs', ['run', project, runId, session, auth.authorizationRef, 'recover', 'apex-recover.mjs', runDir]);
+  assert.equal(recovery.status, 0, recovery.stderr || recovery.stdout);
+  assert.equal(JSON.parse(fs.readFileSync(receiptFile, 'utf8')).status, 'interrupted');
+  console.log(JSON.stringify({ status: 'passed', scope: 'actual Gateway killed before final receipt publication preserves recoverable running receipt' }));
+} finally { if (gateway) gateway.kill('SIGKILL'); fs.rmSync(root, { recursive: true, force: true }); }

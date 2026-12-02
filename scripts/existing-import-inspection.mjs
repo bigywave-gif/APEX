@@ -7,14 +7,14 @@ import { newlyAvailableConfigs, newlyAvailableResources, newlyPreferredImports }
 // Mark positions outside comments and quoted text. This is a conservative
 // scanner, not a JavaScript parser; computed imports and aliases need their
 // own runtime/build evidence.
-export function codePositions(text) {
+export function codePositions(text, commentRanges = null) {
   const code = new Uint8Array(text.length);
   const stack = [{ kind: 'code', braces: null, previous: null }];
   let escaped = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i], next = text[i + 1], frame = stack[stack.length - 1];
-    if (frame.kind === 'line') { if (ch === '\n' || ch === '\r') stack.pop(); else continue; }
-    else if (frame.kind === 'block') { if (ch === '*' && next === '/') { i++; stack.pop(); } continue; }
+    if (frame.kind === 'line') { if (ch === '\n' || ch === '\r') { commentRanges?.push([frame.start, i]); stack.pop(); } else continue; }
+    else if (frame.kind === 'block') { if (ch === '*' && next === '/') { commentRanges?.push([frame.start, i + 2]); i++; stack.pop(); } continue; }
     else if (frame.kind === 'template') {
       if (escaped) escaped = false;
       else if (ch === '\\') escaped = true;
@@ -39,8 +39,8 @@ export function codePositions(text) {
     const current = stack[stack.length - 1];
     if (current.braces !== null && ch === '}') { current.braces--; if (current.braces === 0) { stack.pop(); continue; } }
     else if (current.braces !== null && ch === '{') current.braces++;
-    if (ch === '/' && next === '/') { i++; stack.push({ kind: 'line' }); continue; }
-    if (ch === '/' && next === '*') { i++; stack.push({ kind: 'block' }); continue; }
+    if (ch === '/' && next === '/') { const start = i; i++; stack.push({ kind: 'line', start }); continue; }
+    if (ch === '/' && next === '*') { const start = i; i++; stack.push({ kind: 'block', start }); continue; }
     if (ch === '/' && (current.previous === null || /^(?:[([{,:;=!?&|+*%^~<>-]|return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|else|do)$/.test(current.previous))) { current.previous = 'value'; stack.push({ kind: 'regex', characterClass: false }); continue; }
     if (ch === '"' || ch === "'") { current.previous = 'value'; stack.push({ kind: 'quote', quote: ch }); continue; }
     if (ch === '`') { current.previous = 'value'; stack.push({ kind: 'template' }); continue; }
@@ -51,12 +51,14 @@ export function codePositions(text) {
     if (!/\s/.test(ch)) current.previous = /\d/.test(ch) ? 'value' : ch;
     code[i] = 1;
   }
+  const last = stack[stack.length - 1];
+  if (last && (last.kind === 'line' || last.kind === 'block')) commentRanges?.push([last.start, text.length]);
   return code;
 }
 
 // Inspect only script bodies in markup; HTML comments and non-script template
 // text must not turn example imports into missing project dependencies.
-export function embeddedScriptPositions(text) {
+export function embeddedScriptPositions(text, commentRanges = null) {
   const code = new Uint8Array(text.length);
   const opening = /<!--[\s\S]*?-->|<script\b(?:[^"'>]|"[^"]*"|'[^']*')*>/gi;
   let match;
@@ -69,11 +71,49 @@ export function embeddedScriptPositions(text) {
     const typeValue = (type?.[2] ?? type?.[3] ?? type?.[4] ?? '').trim().toLowerCase();
     if (!attributes.some(item => item[1].toLowerCase() === 'src') && ['', 'module', 'text/javascript', 'application/javascript'].includes(typeValue)) {
       const body = text.slice(opening.lastIndex, closing.index);
-      code.set(codePositions(body), opening.lastIndex);
+      const localRanges = commentRanges ? [] : null;
+      code.set(codePositions(body, localRanges), opening.lastIndex);
+      if (localRanges) for (const [start, end] of localRanges) commentRanges.push([opening.lastIndex + start, opening.lastIndex + end]);
     }
     opening.lastIndex = end.lastIndex;
   }
   return code;
+}
+
+// Use the same lexical approximation for discovery and review; these matches
+// do not prove runtime execution or replace a language parser.
+export function literalImportMatches(file, content) {
+  const commentRanges = [];
+  const positions = /\.(?:[cm]?[jt]sx?)$/i.test(file) ? codePositions(content, commentRanges) : /\.(?:vue|svelte|html?)$/i.test(file) ? embeddedScriptPositions(content, commentRanges) : null;
+  // Blank only lexer-identified comments, retaining offsets and string literals.
+  let scanContent = content;
+  if (commentRanges.length) {
+    let previous = 0; const parts = [];
+    for (const [start, end] of commentRanges) { parts.push(content.slice(previous, start), content.slice(start, end).replace(/[^\r\n]/g, ' ')); previous = end; }
+    parts.push(content.slice(previous)); scanContent = parts.join('');
+  }
+  // Keep the static forms separate from require()/dynamic import().  The old
+  // optional "from" group could consume `import` and then fail at a named
+  // binding (`import { App } from ...`), silently producing an incomplete
+  // Existing closure.  A missed dependency is worse than a conservative
+  // closure because it makes later scope protection and regression evidence
+  // claim coverage they do not have.
+  const patterns = [
+    /\b(?:import|export)(?:\s+|(?=[{*'\"]))(?:[\w*$\s{},]+?\bfrom\b\s*)?['\"]([^'\"]+)['\"]/g,
+    /(?<![\w$.])(?:require|import)\s*\(\s*['\"]([^'\"]+)['\"]\s*(?:\)|,)/g
+  ];
+  const matches = [];
+  for (const [index, pattern] of patterns.entries()) for (const match of scanContent.matchAll(pattern)) {
+    // Do not resolve or traverse examples in comments, strings or markup.
+    // Checking only the unresolved case still followed an existing file named
+    // in an example, pulling its unrelated dependency graph into the scope.
+    if (positions && !positions[match.index]) continue;
+    let preceding = match.index - 1;
+    if (index === 1 && (!positions || positions[match.index])) { while (preceding >= 0 && (/\s/.test(content[preceding]) || (positions && !positions[preceding]))) preceding--; if (content[preceding] === '.') continue; }
+    const referenceStart = match.index + match[0].lastIndexOf(match[1]);
+    matches.push({ reference: match[1], codeStart: match.index, referenceStart, referenceEnd: referenceStart + match[1].length, codePosition: Boolean(positions?.[match.index]) });
+  }
+  return matches;
 }
 
 const marker = 'APEX_UNRESOLVED_LOCAL_IMPORTS:';
@@ -164,7 +204,7 @@ export function currentImportInspection(runDir, projectRoot, reference, { allowe
     const inspection = JSON.parse(fs.readFileSync(file, 'utf8'));
     const state = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8'));
     if (state.artifacts?.unresolvedImportInspection !== reference) throw new Error('inspection is not the current Run artifact');
-    if (inspection.schemaVersion !== '1.0' || inspection.status !== 'unverified' || inspection.scanner !== 'literal-relative-script-v5' || inspection.observationDrift !== 'no-drift-detected') throw new Error('inspection is invalid or recorded drift');
+    if (inspection.schemaVersion !== '1.0' || inspection.status !== 'unverified' || !['literal-relative-script-v5', 'literal-relative-script-v6', 'literal-relative-script-v7', 'literal-relative-script-v8', 'literal-relative-script-v9'].includes(inspection.scanner) || inspection.observationDrift !== 'no-drift-detected') throw new Error('inspection is invalid or recorded drift');
     if (fs.realpathSync(inspection.projectRoot) !== project) throw new Error('inspection belongs to another project');
     const snapshotMode = inspection.sourceMode === 'legacy-frozen-snapshot';
     if (snapshotMode) {
@@ -207,6 +247,7 @@ export function currentImportInspection(runDir, projectRoot, reference, { allowe
       keys.add(key); return { source: item.source, reference: item.reference, candidates: item.candidates.map(candidate => candidate.path) };
     });
     if (expected.length && JSON.stringify(unresolvedSnapshot(projectRoot, expected)) !== JSON.stringify(inspection.unresolvedImports)) throw new Error('unresolved import source or candidate changed');
+    if (inspection.scanner !== 'literal-relative-script-v9') throw new Error('inspection scanner version changed');
     return { status: 'current-unverified', inspection: reference, unresolvedCount: expected.length, limitations: inspection.limitations };
   } catch (error) { return { status: 'stale-or-unverified', inspection: reference || null, reason: error.message }; }
 }

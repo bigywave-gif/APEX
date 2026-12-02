@@ -123,7 +123,7 @@ def table(rows, widths, styles, header=True):
 def workflow_visual(styles):
     rows = [
         ["用户短需求", "轨道判断", "Gate 1", "方案确认后直接生成运行时 Demo"],
-        ["意图提炼", "Greenfield / Existing", "范围与合同确认", "Demo 确认后选择 Stitch / 直接代码"],
+        ["意图提炼", "Greenfield / Existing", "产品方案与合同", "Demo 确认后选择 Stitch / 直接代码"],
         ["Gate 2", "前后端实施", "Proof / 回归", "Gate 3"],
         ["视觉冻结", "Implementation Map", "真实运行证据", "Verification Bundle"],
     ]
@@ -159,7 +159,7 @@ def architecture_visual(styles):
 def prototype_visual(styles):
     rows = [
         ["需求导演台", "视觉冻结台", "交付验收台"],
-        ["用户意图：专业、高级的成长报告<br/>已提炼：目标 / 假设 / 风险<br/>待确认：业务范围与质量线<br/>当前 Gate：Gate 1", "Visual：方案确认后自动生成 Demo<br/>Demo 展示后：用户确认<br/>确认后：可选 Stitch 或直接代码<br/>当前阶段：视觉冻结", "实现映射：组件 / API / 权限<br/>真实证据：浏览器 / 契约 / 性能<br/>回归状态：页面家族通过<br/>当前 Gate：Gate 3"],
+        ["用户意图：专业、高级的成长报告<br/>已提炼：目标 / 假设 / 风险<br/>产品方案：范围与质量线<br/>当前 Gate：Gate 1", "Visual：方案确认后自动生成 Demo<br/>Demo 展示后：用户确认<br/>确认后：可选 Stitch 或直接代码<br/>当前阶段：视觉冻结", "实现映射：组件 / API / 权限<br/>真实证据：浏览器 / 契约 / 性能<br/>回归状态：页面家族通过<br/>当前 Gate：Gate 3"],
         ["下一步：受控推进", "下一步：受控推进", "下一步：受控推进"],
     ]
     visual = Table([[p(cell, styles["table_header"] if index in (0, 2) else styles["table"]) for cell in row] for index, row in enumerate(rows)], colWidths=[56.7*mm]*3, rowHeights=[12*mm, 50*mm, 11*mm])
@@ -243,7 +243,7 @@ def create_visual_assets(directory: Path):
         draw.text((x+95, y+37), label, font=_font(28, True), fill="#102A4A")
         draw.text((x+28, y+101), "事实、合同、工件、证据", font=_font(20), fill="#526173")
     outputs = [
-        (1640, 320, 2130, 485, "Gate 1", "范围、风险、质量与假设确认", "#DBEAFE"),
+        (1640, 320, 2130, 485, "Gate 1", "范围、风险、质量与假设核验", "#DBEAFE"),
         (1640, 560, 2130, 725, "Gate 2", "所选视觉基线与设计契约冻结", "#EDE9FE"),
         (1640, 800, 2130, 965, "Gate 3", "代码、验证证据与可交付结论", "#DCFCE7"),
     ]
@@ -455,7 +455,7 @@ class PrototypeBoard(Flowable):
         c = self.canv
         c.translate(0, -self.height)
         self.panel(c, 0, "需求导演台", colors.HexColor("#2563EB"), [("用户意图", "专业、高级的成长报告"), ("已提炼", "目标 / 假设 / 风险"), ("待确认", "业务范围与质量线"), ("当前 Gate", "Gate 1")])
-        self.panel(c, 59*mm, "视觉冻结台", colors.HexColor("#7C3AED"), [("视觉基线", "运行时 Demo + Stitch"), ("设计契约", "Token / 动效 / 响应式"), ("差异状态", "最新画布已同步"), ("当前 Gate", "Gate 2")])
+        self.panel(c, 59*mm, "视觉冻结台", colors.HexColor("#7C3AED"), [("视觉基线", "已确认 Demo"), ("设计契约", "Token / 动效 / 响应式"), ("交付路线", "可选 Stitch 或直接代码"), ("当前 Gate", "Gate 2")])
         self.panel(c, 118*mm, "交付验收台", colors.HexColor("#059669"), [("实现映射", "组件 / API / 权限"), ("真实证据", "浏览器 / 契约 / 性能"), ("回归状态", "页面家族通过"), ("当前 Gate", "Gate 3")])
         c.setFillColor(colors.HexColor("#334155")); c.setFont(TEXT_FONT_NAME, 8); c.drawString(0, 101*mm, "原型示意：APEX 的三个关键工作台共享同一 run、同一视觉事实和同一验收合同。")
 
@@ -532,7 +532,7 @@ def build(version: str):
     section("执行摘要", [
         "APEX 是将不完整产品需求转化为可确认、可实现、可验证交付的企业级 Agentic Delivery System。它统一产品分析、视觉设计、Stitch 可编辑画布、前后端实施和真实验收，解决 AI 交付常见的跳流程、视觉偏差、Existing 系统脱离事实、会话串扰和证据缺失问题。",
         "本白皮书面向业务负责人、产品与设计负责人、架构与研发负责人、平台治理与交付负责人。读者可据此判断 APEX 的适用范围、系统边界、实施路径、质量门和治理责任。",
-    ], ["业务价值：把模糊需求转化为经确认的 Delivery Contract，减少重复澄清与返工。", "体验价值：以运行时 Demo、Stitch 和设计契约共同冻结视觉事实，缩小从设计到代码的偏差。", "工程价值：用 Router、授权、run/session 隔离和真实 Gate 3 证据约束交付过程。", "治理价值：将版本、文档、PDF、发布审计和全局 Skill 同步纳入可复核的发布闭环。"])
+    ], ["业务价值：把模糊需求转化为经确认的 Delivery Contract，减少重复澄清与返工。", "体验价值：以已确认 Demo 和设计契约冻结视觉事实；选择 Stitch 时再核对一致性，缩小设计与代码的偏差。", "工程价值：用 Router、授权、run/session 隔离和真实 Gate 3 证据约束交付过程。", "治理价值：将版本、文档、PDF、发布审计和全局 Skill 同步纳入可复核的发布闭环。"])
 
     section("问题陈述、受众与非目标", [
         "企业级交付常见的问题是：业务描述短而不完整，设计与代码分别演进，Existing 改造没有读取真实系统，会话可能复用错误上下文，最终验收只有页面截图而没有功能、性能、无障碍和接口证据。APEX 的设计目标是减少这些断点，而不是代替业务负责人决定业务优先级。",
@@ -694,7 +694,7 @@ def build(version: str):
     section("7. 严格视觉到代码链路", ["所有路线先将运行时 Demo作为共同视觉基线；选择 Stitch 时，运行时 Demo、Stitch 画布与代码是同一参数化视觉合同的物化结果；选择直接代码时，已展示并经用户确认的运行时 Demo、来源与实施方案构成可审计的代码基线。两者都不是人工目测，而是以结构、内容、token 和截图证据共同约束。"], [
         "确认视觉方案后生成并确认交互式 Demo，冻结内容、表格、布局节点、图表编码、组件和 design token。",
         "Stitch Freeze 保存确认 Screen 的 HTML、完整截图、内容哈希和 generation input；strict-replica 完成运行时 Demo到 Stitch 的结构与保真校验后才 Seal。",
-        "运行时由真实浏览器采集截图与 DOM。运行时 Demo路线完成 Stitch 到代码的第二段结构和视觉校验；直接代码路线验证其确认描述、来源、映射和运行时结果一致。任何结构、内容或设计 token 差异均不能以人工近似放行。",
+        "浏览器采集截图与 DOM；分别对照 Stitch 或已确认 Demo 验证代码，关键差异不得近似放行。",
         "`data-apex-*` 标记锁定布局、图表、组件和 token；哈希不一致、标记缺失或关键差异均不得进入下一 Gate。",
     ])
 

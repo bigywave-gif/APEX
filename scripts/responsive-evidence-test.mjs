@@ -45,7 +45,13 @@ try {
  const stateMatrix={...matrix,states:[{name:'default',applicable:true,screenshot:onlyFile}]};
  assert.ok(responsiveEvidenceFailures(root,viewportOnly,viewportReceipts,stateMatrix,{viewports:ranges}).some(x=>x.includes('horizontally offscreen: state:default')));
  const loadingMatrix={...matrix,states:[{name:'loading',applicable:true,screenshot:onlyFile}]};
- assert.ok(!responsiveEvidenceFailures(root,viewportOnly,viewportReceipts,loadingMatrix,{viewports:ranges}).some(x=>x.includes('state:loading')));
+ assert.ok(responsiveEvidenceFailures(root,viewportOnly,viewportReceipts,loadingMatrix,{viewports:ranges}).some(x=>x.includes('matching visible browser observation: loading')));
+ const loading=structuredClone(viewportOnly);loading.evidence.at(-1).stateObservation={name:'loading',selector:'[role=status]',textIncludes:'Loading',count:1,visible:true,inViewport:true,opaque:true,matched:true};fs.writeFileSync(capturePath,JSON.stringify(loading));
+ const loadingReceipts=[{...receipts[0],outputFileHashes:{'evidence/runtime-browser-capture.json':hash(JSON.stringify(loading))}}];
+ assert.ok(!responsiveEvidenceFailures(root,loading,loadingReceipts,loadingMatrix,{viewports:ranges}).some(x=>x.includes('loading')));
+ loading.evidence.at(-1).stateObservation.name='error';fs.writeFileSync(capturePath,JSON.stringify(loading));loadingReceipts[0].outputFileHashes['evidence/runtime-browser-capture.json']=hash(JSON.stringify(loading));
+ assert.ok(responsiveEvidenceFailures(root,loading,loadingReceipts,loadingMatrix,{viewports:ranges}).some(x=>x.includes('matching visible browser observation: loading')));
+ for(const mutation of [{name:'loading',visible:false},{name:'loading',inViewport:false},{name:'loading',opaque:false},{name:'loading',matched:false},{name:'loading',count:2},{name:'loading',textIncludes:' '}]){Object.assign(loading.evidence.at(-1).stateObservation,{name:'loading',selector:'[role=status]',textIncludes:'Loading',count:1,visible:true,inViewport:true,opaque:true,matched:true},mutation);fs.writeFileSync(capturePath,JSON.stringify(loading));loadingReceipts[0].outputFileHashes['evidence/runtime-browser-capture.json']=hash(JSON.stringify(loading));assert.ok(responsiveEvidenceFailures(root,loading,loadingReceipts,loadingMatrix,{viewports:ranges}).some(x=>x.includes('matching visible browser observation: loading')));}
  const missingMetrics=structuredClone(capture);delete missingMetrics.evidence[0].layoutMetrics;fs.writeFileSync(capturePath,JSON.stringify(missingMetrics));
  const missingReceipts=[{...receipts[0],outputFileHashes:{'evidence/runtime-browser-capture.json':hash(JSON.stringify(missingMetrics))}}];
  assert.ok(responsiveEvidenceFailures(root,missingMetrics,missingReceipts,matrix,{viewports:ranges}).some(x=>x.includes('measurement is missing')));

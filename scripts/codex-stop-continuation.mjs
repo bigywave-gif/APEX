@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { canonicalApexRoot } from './apex-paths.mjs';
 import { sessionBridge } from './codex-session-bridge.mjs';
+import { continuationProgress } from './continuation-progress.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const router = path.join(apexRoot, 'scripts', 'apex-router.mjs');
@@ -55,15 +56,21 @@ function boundSession(start, incomingSessionId) {
     }
     const sessionsRoot = path.join(cursor, '.apex', 'sessions');
     if (fs.existsSync(sessionsRoot)) {
+      const matches = new Map();
       for (const entry of fs.readdirSync(sessionsRoot)) {
         if (!entry.endsWith('.json')) continue;
         try {
           const binding = JSON.parse(fs.readFileSync(path.join(sessionsRoot, entry), 'utf8'));
-          if (sameCodexThread(binding.sessionId, incomingSessionId)) return { projectRoot: cursor, binding };
+          if (sameCodexThread(binding.sessionId, incomingSessionId)) matches.set(JSON.stringify([binding.sessionId, binding.runId, binding.runDir || null]), binding);
         } catch {
           // Ignore a transient or malformed unrelated session record.
         }
       }
+      // A legacy prefix is useful only when it identifies one Run. Never
+      // pick whichever directory entry happened to be read first, or fall
+      // through to a parent project when this project is ambiguous.
+      if (matches.size > 1) return null;
+      if (matches.size === 1) return { projectRoot: cursor, binding: matches.values().next().value };
     }
     const parent = path.dirname(cursor);
     if (parent === cursor) return null;
@@ -91,18 +98,25 @@ try {
   const action = contract.mustContinueAction;
   const currentStep = status.executionDirective?.currentStep?.id || 'unknown-step';
   const stallFile = path.join(bound.binding.runDir || path.join(projectRoot, '.apex', 'runs', binding.runId), 'hook-continuation-stall.json');
-  let stall = { schemaVersion: '1.0', action, currentStep, attempts: 0 };
-  try { const previous = JSON.parse(fs.readFileSync(stallFile, 'utf8')); if (previous.action === action && previous.currentStep === currentStep) stall = previous; } catch {}
-  stall.attempts = Number(stall.attempts || 0) + 1; stall.updatedAt = new Date().toISOString();
+  const progressHash = continuationProgress(path.dirname(stallFile), action);
+  const wait = status.executionDirective?.actionAuthorization;
+  const waiting = wait?.runner === 'host-controlled-wait';
+  let stall = { schemaVersion: '2.0', action, currentStep, progressHash, attempts: 0 };
+  try { const previous = JSON.parse(fs.readFileSync(stallFile, 'utf8')); if (previous.action === action && previous.currentStep === currentStep && previous.progressHash === progressHash) stall = previous; } catch {}
+  const now = Date.now(), last = Date.parse(stall.updatedAt), start = Date.parse(stall.waitStartedAt);
+  const validLease = waiting && typeof wait.waitJobId === 'string' && Number.isFinite(Date.parse(wait.waitLeaseExpiresAt)) && Date.parse(wait.waitLeaseExpiresAt) > now;
+  if (validLease && !Number.isFinite(start)) stall.waitStartedAt = new Date(now).toISOString();
+  const waited = now - Date.parse(stall.waitStartedAt);
+  const withinWaitBudget = validLease && waited >= 0 && waited < 30 * 60 * 1000;
+  if (withinWaitBudget && Number.isFinite(last) && now - last >= 15000) stall.attempts = 0;
+  stall.attempts = Number(stall.attempts || 0) + 1; stall.updatedAt = new Date(now).toISOString();
   fs.writeFileSync(stallFile, `${JSON.stringify(stall, null, 2)}\n`);
-  // A repeated Stop event with an unchanged automatic node means the required
-  // action did not produce a Router receipt. The former one-shot de-duplication
-  // treated that as permission to end the turn, stranding every automatic
-  // chain after one progress message. Keep the turn blocked until Router state
-  // advances. Receipt-backed failures above remain the sole terminal exception.
+  // Router turns three unchanged observations into a bounded blocking report.
   output({
     decision: 'block',
-    reason: 'APEX 当前自动步骤尚未产生完成回执。请继续执行 Router 已授权的具体工作；不要向用户显示“继续”、阶段性结论或文件卡片。仅在明确确认点、Demo 路线选择、交付证据或带实际操作回执的阻断报告处结束。'
+    reason: waiting
+      ? 'APEX 正在等待已有角色或受控操作。使用宿主等待能力等待既有任务状态变化，每次等待 15 至 60 秒后重新读取 Router；不要重复派发、取消现有任务或反复空轮询。'
+      : 'APEX 当前自动步骤尚未产生完成回执。请继续执行 Router 已授权的具体工作；不要向用户显示“继续”、阶段性结论或文件卡片。仅在明确确认点、Demo 路线选择、交付证据或带实际操作回执的阻断报告处结束。'
   });
 } catch {
   // A hook must never block unrelated Codex work merely because an APEX run

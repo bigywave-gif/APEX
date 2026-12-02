@@ -78,7 +78,7 @@ try {
   write(stateFile, modifiedState); const changedProjection = verify(); assert.notEqual(changedProjection.status, 0); assert.match(changedProjection.stderr, /state projection differs/);
   write(stateFile, originalState); commitRunState(first.runDir, modifiedState, { reason: 'fixture-pending-gate' });
   assert.notEqual(verify().status, 0, 'a pending actual Gate 3 must never be accepted');
-  commitRunState(first.runDir, originalState, { reason: 'fixture-passed-gate' });
+  commitRunState(first.runDir, { ...originalState, revision: Number(modifiedState.revision || 0) + 1 }, { reason: 'fixture-passed-gate' });
   const bundle = path.join(first.runDir, first.artifacts.gate3);
   write(bundle, { gate3: 'passed', verificationStatus: 'failed' }); first.artifactHashes.gate3 = hash(bundle);
   const unregistered = verify(); assert.notEqual(unregistered.status, 0); assert.match(unregistered.stderr, /artifact is not currently verified/);

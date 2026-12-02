@@ -34,9 +34,10 @@ const server = http.createServer((request, response) => {
       else if (tool === 'list_design_systems') structuredContent = { systems: [] };
       else if (tool === 'get_screen' && files[String(args.name || '').split('/').at(-1)]) {
         const id = String(args.name).split('/').at(-1);
-        structuredContent = { htmlCode: { name: `projects/mock/files/${id}-html` }, screenshot: { name: `projects/mock/files/${id}-image` } };
+        const project = String(args.name).split('/')[1];
+        structuredContent = { name: `projects/${project}/screens/${id}`, htmlCode: { name: `projects/${project}/files/${id}-html` }, screenshot: { name: `projects/${project}/files/${id}-image` } };
       } else if (tool === 'download_file') {
-        const match = /^projects\/mock\/files\/(.+)-(html|image)$/.exec(args.name || '');
+        const match = /^projects\/[A-Za-z0-9_-]+\/files\/(.+)-(html|image)$/.exec(args.name || '');
         if (!match || !files[match[1]]) throw new Error('unknown file resource');
         const bytes = fs.readFileSync(files[match[1]][match[2]]);
         structuredContent = match[2] === 'html' ? { html: bytes.toString('utf8') } : { image: bytes.toString('base64'), imageMetadata: { mimeType: 'image/png' } };

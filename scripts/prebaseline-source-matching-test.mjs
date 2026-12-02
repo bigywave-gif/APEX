@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { matchPrebaselineSources, prebaselineSourceCoverage } from './prebaseline-runtime-probe.mjs';
+
+const sources = [{ source: 'first.js', sha256: 'same' }, { source: 'second.js', sha256: 'same' }, { source: 'unique.js', sha256: 'unique' }];
+const routes = [{ route: '/', responses: [{ path: '/first.js', resourceType: 'script', sha256: 'same' }, { path: '/unique.js', resourceType: 'script', sha256: 'unique' }] }];
+const results = matchPrebaselineSources(sources, routes);
+assert.deepEqual(results[0].loadedAt, []);
+assert.deepEqual(results[1].loadedAt, []);
+assert.equal(results[0].matchStatus, 'ambiguous-identical-source');
+assert.equal(results[1].matchStatus, 'ambiguous-identical-source');
+assert.deepEqual(results[2].loadedAt, [{ route: '/', path: '/unique.js', resourceType: 'script' }]);
+assert.deepEqual(matchPrebaselineSources([{ source: 'missing.js', sha256: 'missing' }], routes)[0].loadedAt, []);
+assert.deepEqual(prebaselineSourceCoverage(results), { ambiguousSources: 2, unobservedSources: 2 });
+const legacy = results.map(({ matchStatus, ...item }) => ({ ...item, loadedAt: [{ route: '/', path: '/first.js', resourceType: 'script' }] }));
+assert.deepEqual(prebaselineSourceCoverage(legacy), { ambiguousSources: 2, unobservedSources: 2 }, 'legacy observations cannot reuse ambiguous source attribution');
+const documentOnly = [{ route: '/', responses: [{ path: '/', resourceType: 'document', sha256: 'unique' }] }];
+const scriptSource = [{ source: 'main.js', sha256: 'unique' }];
+assert.deepEqual(matchPrebaselineSources(scriptSource, documentOnly)[0].loadedAt, [], 'a document response is not script loading');
+assert.deepEqual(prebaselineSourceCoverage([{ ...scriptSource[0], loadedAt: [{ route: '/', path: '/', resourceType: 'document' }] }]), { ambiguousSources: 0, unobservedSources: 1 }, 'legacy document matches are not script observations');
+assert.equal(matchPrebaselineSources([{ source: 'index.html', sha256: 'unique' }], documentOnly)[0].loadedAt.length, 1, 'an HTML document may match its document response');
+const differentKinds = matchPrebaselineSources([{ source: 'index.html', sha256: 'unique' }, { source: 'main.js', sha256: 'unique' }], documentOnly);
+assert.equal(differentKinds[0].loadedAt.length, 1); assert.equal(differentKinds[1].loadedAt.length, 0);
+assert.deepEqual(prebaselineSourceCoverage(differentKinds), { ambiguousSources: 0, unobservedSources: 1 }, 'different resource kinds are distinguishable even when their bytes match');
+console.log(JSON.stringify({ status: 'passed', scope: 'identical source hashes cannot falsely prove individual response identity' }));

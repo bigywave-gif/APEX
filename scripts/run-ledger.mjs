@@ -15,8 +15,10 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { existingRoleContext } from './existing-role-context.mjs';
+import { roleInputReference, assertVisualProductInputs, visualProductInputsCurrent } from './role-summary-binding.mjs';
 import { reserveProjectExternalIntent, releaseUnsubmittedProjectIntent, updateProjectExternalObservation } from './project-external-registry.mjs';
 import { visualRevisionBindingCurrent } from './visual-revision-binding.mjs';
+import { recoveredOptionalSkillReceipt } from './optional-skill-recovery.mjs';
 
 const STATE_FILE = 'state.json';
 const LEDGER_FILE = 'run-ledger.sqlite';
@@ -203,7 +205,7 @@ function parseState(file) {
 
 function appendSnapshot(database, state, reason) {
   const serialized = JSON.stringify(state);
-  database.prepare('INSERT OR IGNORE INTO state_snapshots (revision, state_hash, reason, created_at, state_json) VALUES (?, ?, ?, ?, ?)')
+  return database.prepare('INSERT OR IGNORE INTO state_snapshots (revision, state_hash, reason, created_at, state_json) VALUES (?, ?, ?, ?, ?)')
     .run(Number(state.revision || 0), hash(serialized), reason, now(), serialized);
 }
 function ensureLedgerMarker(runDir) {
@@ -219,7 +221,8 @@ export function initializeLedger(runDir, state, reason = 'run-initialized') {
     const currentSnapshot = latestSnapshot(database);
     if (currentSnapshot && JSON.parse(currentSnapshot.state_json).lifecycle === 'cancelled' && state.lifecycle !== 'cancelled') throw new Error('cannot import an active state to a cancelled run');
     if (!currentSnapshot && reason === 'run-initialized') database.prepare('INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?, ?)').run('projectionPolicy', 'ledger-authoritative');
-    appendSnapshot(database, state, reason);
+    const appended = appendSnapshot(database, state, reason);
+    if (!appended.changes && currentSnapshot?.state_hash !== hash(JSON.stringify(state))) throw new Error('historical state snapshot cannot be committed without a new revision');
     database.prepare('INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?, ?)').run('schemaVersion', '1.0');
     database.exec('COMMIT');
   } catch (error) {
@@ -241,7 +244,8 @@ export function commitRunState(runDir, state, { reason = 'state-transition', eve
       const projected = parseState(statePath(runDir));
       if (!latest || latest.state_hash !== expectedStateHash || !projected || stateHash(projected) !== expectedStateHash) throw new Error('run state changed before atomic commit');
     }
-    appendSnapshot(database, state, reason);
+    const appended = appendSnapshot(database, state, reason);
+    if (!appended.changes && currentSnapshot?.state_hash !== fingerprint) throw new Error('historical state snapshot cannot be committed without a new revision');
     if (event) database.prepare('INSERT INTO events (event_type, created_at, payload_json) VALUES (?, ?, ?)')
       .run(String(event.type || 'state-event'), now(), JSON.stringify(event));
     if (checkpoint) database.prepare('INSERT INTO checkpoints (label, revision, state_hash, created_at, state_json) VALUES (?, ?, ?, ?, ?)')
@@ -369,6 +373,10 @@ export function recordExternalSubmissionObservation(runDir, event) {
     database.exec('BEGIN IMMEDIATE');
     const current = externalIntentsFromDatabase(database).find(item => item.intentId === event.intentId);
     if (!current) throw new Error('external submission intent is missing');
+    for (const key of ['provider', 'operation', 'imageHash', 'promptHash', 'uploadIntentId']) if (event[key] !== undefined && event[key] !== current[key]) throw new Error(`external submission observation cannot change ${key}`);
+    const projectKey = value => typeof value === 'string' ? value.replace(/^projects\//, '') : value;
+    if (event.projectId !== undefined && current.projectId && projectKey(event.projectId) !== projectKey(current.projectId)) throw new Error('external submission observation cannot change projectId');
+    if (event.screenId !== undefined && current.screenId && event.screenId !== current.screenId) throw new Error('external submission observation cannot change screenId');
     const transitions = current.operation === 'upload'
       ? { 'submission-uncertain': ['submission-uncertain', 'uploaded', 'not-submitted'], uploaded: ['uploaded', 'consumed'], consumed: ['consumed'], 'not-submitted': ['not-submitted'] }
       : { 'submission-uncertain': ['submission-uncertain', 'submitted', 'ready', 'not-submitted'], submitted: ['submitted', 'ready'], ready: ['ready'], 'not-submitted': ['not-submitted'] };
@@ -454,6 +462,7 @@ export function beginRevisionTransaction(runDir, event) {
   try {
     database.exec('BEGIN IMMEDIATE');
     if (pendingRevisionsFromDatabase(database).length) throw new Error('an earlier prompt revision must be recovered before another revision');
+    if (event.fenceAgentClaims && database.prepare("SELECT 1 FROM agent_jobs WHERE status = 'running' LIMIT 1").get()) throw new Error('runtime rebaseline must wait for active agent jobs');
     const snapshot = latestSnapshot(database), state = JSON.parse(snapshot?.state_json || '{}');
     if (state.lifecycle === 'cancelled') throw new Error('cannot revise a cancelled run');
     if (!snapshot || Number(snapshot.revision) !== event.stateRevision) throw new Error('revision base state changed before transaction began');
@@ -564,6 +573,20 @@ export function archiveArtifacts(runDir, references, reason = 'superseded-by-con
   return changes;
 }
 
+// Keep the committed content version while retiring older registrations.
+export function archiveSupersededArtifactVersions(runDir, reference, retainedSha256, reason) {
+  if (!reference || !/^sha256:[a-f0-9]{64}$/.test(retainedSha256 || '')) throw new Error('artifact reference and retained SHA-256 are required');
+  const database = open(runDir); let changes = 0;
+  try {
+    database.exec('BEGIN IMMEDIATE');
+    changes = database.prepare("UPDATE artifacts SET status = 'archived', metadata_json = ? WHERE reference = ? AND sha256 != ? AND status != 'archived'").run(JSON.stringify({ archivedAt: now(), reason }), reference, retainedSha256).changes;
+    database.exec('COMMIT');
+  } catch (error) { try { database.exec('ROLLBACK'); } catch {} throw error; }
+  finally { database.close(); }
+  if (changes) appendLedgerEvent(runDir, { type: 'superseded-artifact-versions-archived', reference, retainedSha256, reason, changes });
+  return changes;
+}
+
 const requireNonEmpty = (value, name) => { if (!value || typeof value !== 'string') throw new Error(`${name} is required`); };
 const parseJson = value => value ? JSON.parse(value) : null;
 export function registerAgent(runDir, { agentId, vocation, stage, capabilityVersion = '1.0', metadata = {} }) {
@@ -637,9 +660,10 @@ export function supersedeQueuedAgentJobs(runDir, stage, jobIds) {
   } catch (error) { try { database.exec('ROLLBACK'); } catch {} throw error; } finally { database.close(); }
 }
 function stageUsageIncomplete(database, stage) {
-  return database.prepare('SELECT metadata_json FROM token_usage WHERE stage = ?').all(stage).some(row => {
-    try { return !['provider-reported', 'estimated'].includes(JSON.parse(row.metadata_json)?.usageSource); } catch { return true; }
+  const incomplete = database.prepare('SELECT metadata_json FROM token_usage WHERE stage = ?').all(stage).some(row => {
+    try { const meta = JSON.parse(row.metadata_json); return !['provider-reported', 'estimated'].includes(meta?.usageSource) || meta.estimatedSkillHold > 0 || meta.estimatedSkillUnbounded === true; } catch { return true; }
   });
+  return incomplete || unknownAttemptReservations(database, stage).attempts > 0;
 }
 function runBudgetConfig(database) {
   const row = database.prepare("SELECT value FROM ledger_meta WHERE key = 'run_token_budget'").get();
@@ -655,19 +679,21 @@ function isRecoveryJob(database, job) {
   return Boolean(database.prepare('SELECT 1 FROM agent_jobs WHERE agent_id = ? AND stage = ? AND job_id != ? AND attempt > 0 LIMIT 1').get(job.agent_id, job.stage, job.job_id));
 }
 function unknownAttemptReservations(database, stage = null) {
-  const rows = stage ? database.prepare('SELECT stage, total_tokens, metadata_json FROM token_usage WHERE agent_id IS NOT NULL AND stage = ?').all(stage) : database.prepare('SELECT stage, total_tokens, metadata_json FROM token_usage WHERE agent_id IS NOT NULL').all();
+  const rows = stage ? database.prepare('SELECT stage, agent_id, input_tokens, output_tokens, total_tokens, metadata_json FROM token_usage WHERE agent_id IS NOT NULL AND stage = ?').all(stage) : database.prepare('SELECT stage, agent_id, input_tokens, output_tokens, total_tokens, metadata_json FROM token_usage WHERE agent_id IS NOT NULL').all();
   let held = 0, unbounded = 0, attempts = 0, verificationHeld = 0, recoveryHeld = 0;
   const identities = [];
   for (const row of rows) {
-    const meta = parseJson(row.metadata_json);
-    if (!meta?.jobId || !['unknown', 'legacy-unverified'].includes(meta.usageSource)) continue;
+    const meta = estimatedSkillEffectiveMetadata(database, row);
+    const estimatedHold = meta?.usageSource === 'estimated' && ((Number.isSafeInteger(meta.estimatedSkillHold) && meta.estimatedSkillHold > 0) || meta.estimatedSkillUnbounded === true);
+    if (!meta?.jobId || (!['unknown', 'legacy-unverified'].includes(meta.usageSource) && !estimatedHold)) continue;
     attempts += 1;
-    identities.push({ jobId: meta.jobId, attempt: meta.attempt, stage: row.stage });
-    const remainder = Math.max(0, Number(meta.reservedTokens) - Number(row.total_tokens));
+    identities.push({ jobId: meta.jobId, attempt: meta.attempt, stage: row.stage, ...(estimatedHold ? { reason: 'estimate-below-skill-heuristic' } : {}) });
+    const remainder = estimatedHold ? Number(meta.estimatedSkillHold) : Math.max(0, Number(meta.reservedTokens) - Number(row.total_tokens));
     if (Number.isSafeInteger(meta.reservedTokens) && meta.reservedTokens > 0 && Number.isSafeInteger(remainder) && Number.isSafeInteger(held + remainder)) {
       held += remainder;
-      if (row.stage === 'verify') verificationHeld += remainder;
-      else if (meta.budgetRecovery === true || Number(meta.attempt) > 1) recoveryHeld += remainder;
+      if (meta.budgetRecovery === true || Number(meta.attempt) > 1) recoveryHeld += remainder;
+      else if (row.stage === 'verify') verificationHeld += remainder;
+      if (estimatedHold && meta.estimatedSkillUnbounded === true) unbounded += 1;
     }
     else unbounded += 1;
   }
@@ -686,23 +712,27 @@ function runBudgetSnapshot(database, stage, recovery = false) {
   if (!config) return null;
   const used = Number(database.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage').get().total);
   const reserved = Number(database.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running'").get().total);
-  const verificationUsed = Number(database.prepare("SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage WHERE stage = 'verify'").get().total);
-  const verificationReserved = Number(database.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running' AND stage = 'verify'").get().total);
-  const usageRows = database.prepare('SELECT stage, total_tokens, metadata_json FROM token_usage').all();
-  const recoveryUsed = usageRows.reduce((sum, row) => { try { const meta = JSON.parse(row.metadata_json); return sum + (row.stage !== 'verify' && (meta?.budgetRecovery === true || Number(meta?.attempt) > 1) ? Number(row.total_tokens) : 0); } catch { return sum; } }, 0);
-  const recoveryReserved = database.prepare("SELECT job_id, agent_id, stage, attempt, status, payload_json, reserved_tokens FROM agent_jobs WHERE status = 'running'").all().reduce((sum, job) => sum + (job.stage !== 'verify' && isRecoveryJob(database, job) ? Number(job.reserved_tokens) : 0), 0);
-  const incompleteUsage = usageRows.some(row => { try { return !['provider-reported', 'estimated'].includes(JSON.parse(row.metadata_json)?.usageSource); } catch { return true; } });
+  const usageRows = database.prepare('SELECT agent_id, stage, total_tokens, metadata_json FROM token_usage').all();
+  const isRecoveryUsage = row => { try { const meta = JSON.parse(row.metadata_json); return Boolean(row.agent_id && (meta?.budgetRecovery === true || Number(meta?.attempt) > 1)); } catch { return false; } };
+  const verificationUsed = usageRows.reduce((sum, row) => sum + (row.stage === 'verify' && !isRecoveryUsage(row) ? Number(row.total_tokens) : 0), 0);
+  const verificationStageUsed = usageRows.reduce((sum, row) => sum + (row.stage === 'verify' ? Number(row.total_tokens) : 0), 0);
+  const recoveryUsed = usageRows.reduce((sum, row) => sum + (isRecoveryUsage(row) ? Number(row.total_tokens) : 0), 0);
+  const running = database.prepare("SELECT job_id, agent_id, stage, attempt, status, payload_json, reserved_tokens FROM agent_jobs WHERE status = 'running'").all();
+  const verificationReserved = running.reduce((sum, job) => sum + (job.stage === 'verify' && !isRecoveryJob(database, job) ? Number(job.reserved_tokens) : 0), 0);
+  const verificationStageReserved = running.reduce((sum, job) => sum + (job.stage === 'verify' ? Number(job.reserved_tokens) : 0), 0);
+  const recoveryReserved = running.reduce((sum, job) => sum + (isRecoveryJob(database, job) ? Number(job.reserved_tokens) : 0), 0);
   const estimatedUsage = usageRows.some(row => { try { return JSON.parse(row.metadata_json)?.usageSource === 'estimated'; } catch { return false; } });
   const unknownAttempts = unknownAttemptReservations(database);
+  const incompleteUsage = unknownAttempts.attempts > 0 || usageRows.some(row => { try { const meta = JSON.parse(row.metadata_json); return !['provider-reported', 'estimated'].includes(meta?.usageSource) || meta.estimatedSkillHold > 0 || meta.estimatedSkillUnbounded === true; } catch { return true; } });
   const unboundedOther = unboundedOtherUsage(database);
   const remainingVerificationReserve = Math.max(0, config.verificationReserve - verificationUsed - verificationReserved - unknownAttempts.verificationHeld);
   const remainingRecoveryReserve = Math.max(0, config.recoveryReserve - recoveryUsed - recoveryReserved - unknownAttempts.recoveryHeld);
-  const effectiveLimit = stage === 'verify' ? config.limit : config.limit - remainingVerificationReserve - (recovery ? 0 : remainingRecoveryReserve);
+  const effectiveLimit = stage === 'verify' && !recovery ? config.limit - remainingRecoveryReserve : config.limit - remainingVerificationReserve - (recovery ? 0 : remainingRecoveryReserve);
   const reportedAvailable = Math.max(0, effectiveLimit - used - reserved);
   const admissionAvailable = unknownAttempts.unbounded || unboundedOther ? 0 : Math.max(0, reportedAvailable - unknownAttempts.held);
   const reserveShortfall = Math.max(0, used + reserved + remainingVerificationReserve + remainingRecoveryReserve - config.limit);
   const reportedOvercommitted = used + reserved > config.limit;
-  return { ...config, used, reserved, verificationUsed, verificationReserved, recoveryUsed, recoveryReserved, remainingVerificationReserve, remainingRecoveryReserve, reserveShortfall: null, reportedReserveShortfall: reserveShortfall, effectiveLimit, incompleteUsage, estimatedUsage, completeHostUsage: false, available: null, reportedAvailable, unknownAttempts, unboundedOtherUsage: unboundedOther, admissionAvailable, overcommitted: null, reportedOvercommitted, budgetScope: 'reported-and-estimated-usage-only' };
+  return { ...config, used, reserved, verificationUsed, verificationReserved, verificationStageUsed, verificationStageReserved, recoveryUsed, recoveryReserved, remainingVerificationReserve, remainingRecoveryReserve, reserveShortfall: null, reportedReserveShortfall: reserveShortfall, effectiveLimit, incompleteUsage, estimatedUsage, completeHostUsage: false, available: null, reportedAvailable, unknownAttempts, unboundedOtherUsage: unboundedOther, admissionAvailable, overcommitted: null, reportedOvercommitted, budgetScope: 'reported-and-estimated-usage-only' };
 }
 export function configureRunTokenBudget(runDir, { limit, verificationReserve, recoveryReserve = 0 }) {
   if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(verificationReserve) || verificationReserve < 0 || !Number.isSafeInteger(recoveryReserve) || recoveryReserve < 0 || verificationReserve + recoveryReserve > limit) throw new Error('run token budget requires a positive limit and reserves within it');
@@ -716,8 +746,15 @@ export function configureRunTokenBudget(runDir, { limit, verificationReserve, re
     return { status: 'configured', ...snapshot };
   } catch (error) { try { database.exec('ROLLBACK'); } catch {} throw error; } finally { database.close(); }
 }
+function stageBudgetWithSkills(database, stage, base) {
+  if (!Number.isSafeInteger(base) || base < 1) return base;
+  const raw = database.prepare('SELECT value FROM ledger_meta WHERE key = ?').get(`optional-skill-stage:${stage}`)?.value;
+  const extra = raw === undefined ? 0 : Number(raw);
+  if (!Number.isSafeInteger(extra) || extra < 0 || !Number.isSafeInteger(base + extra)) throw new Error('optional skill stage budget is invalid');
+  return base + extra;
+}
 function agentBudgetSnapshot(database, job) {
-  const payload = parseJson(job.payload_json), limit = payload?.stageTokenBudget;
+  const payload = parseJson(job.payload_json), limit = stageBudgetWithSkills(database, job.stage, payload?.stageTokenBudget);
   const used = Number(database.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage WHERE stage = ?').get(job.stage).total);
   const reserved = Number(database.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running' AND stage = ?").get(job.stage).total);
   const incompleteUsage = stageUsageIncomplete(database, job.stage);
@@ -745,6 +782,14 @@ export function claimAgentJob(runDir, jobId, { claimKey = null, replayOnly = fal
     }
     if (replayOnly) throw new Error(`agent replay no longer identifies the active claim: ${jobId}`);
     if (job.status !== 'queued') throw new Error(`agent job is not queued: ${jobId}/${job.status}`);
+    let productHandoff;
+    if (job.stage === 'visual' && (job.agent_id === 'ui-designer' || payload?.roleId)) {
+      const state = JSON.parse(latestSnapshot(database)?.state_json || '{}');
+      const designer = job.agent_id === 'ui-designer';
+      const inputs = assertVisualProductInputs(state, runDir, payload.inputBindings, { includeContent: designer });
+      if (designer && inputs.length) productHandoff = inputs.filter(input => input.content !== undefined);
+    }
+    if (pendingRevisionsFromDatabase(database).some(item => item.fenceAgentClaims)) throw new Error('agent dispatch is fenced while runtime rebaseline is in progress');
     const registration = database.prepare('SELECT stage FROM agents WHERE agent_id = ?').get(job.agent_id);
     if (!registration || registration.stage !== job.stage) throw new Error(`queued agent job stage does not match its registration; controlled role repair is required: ${jobId}`);
     if (claimKey && database.prepare('SELECT 1 FROM agent_claim_keys WHERE job_id = ? AND claim_key = ?').get(jobId, claimKey)) throw new Error(`claim key belongs to a prior agent attempt: ${jobId}`);
@@ -771,20 +816,22 @@ export function claimAgentJob(runDir, jobId, { claimKey = null, replayOnly = fal
     }
     if (payload.stageTokenBudget !== undefined) {
       if (!Number.isInteger(payload.stageTokenBudget) || payload.stageTokenBudget < 1 || !Number.isInteger(payload.tokenBudget) || payload.tokenBudget < 1) throw new Error('agent job has invalid stage or attempt budget');
+      const stageLimit = stageBudgetWithSkills(database, job.stage, payload.stageTokenBudget);
       const used = Number(database.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage WHERE stage = ?').get(job.stage).total);
       const reserved = Number(database.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running' AND stage = ?").get(job.stage).total);
-      const available = Math.max(0, payload.stageTokenBudget - used - reserved);
+      const available = Math.max(0, stageLimit - used - reserved);
       const unknownAttempts = unknownAttemptReservations(database, job.stage);
       const unboundedOther = unboundedOtherUsage(database, job.stage);
       const admissionAvailable = unknownAttempts.unbounded || unboundedOther ? 0 : Math.max(0, available - unknownAttempts.held);
       if (admissionAvailable < payload.tokenBudget) {
         const incompleteUsage = stageUsageIncomplete(database, job.stage);
-        const waiting = reserved > 0 && !unknownAttempts.unbounded && !unboundedOther && payload.stageTokenBudget - used - unknownAttempts.held >= payload.tokenBudget;
+        const waiting = reserved > 0 && !unknownAttempts.unbounded && !unboundedOther && stageLimit - used - unknownAttempts.held >= payload.tokenBudget;
         database.exec('COMMIT');
-        return { jobId, status: waiting ? 'waiting' : 'budget-exhausted', reason: waiting ? 'stage-budget-reserved' : (unknownAttempts.attempts || unboundedOther) && available >= payload.tokenBudget ? 'stage-budget-unknown-usage' : 'stage-budget-insufficient', used, reserved, available: incompleteUsage ? null : available, reportedAvailable: available, admissionAvailable, unknownAttempts, unboundedOtherUsage: unboundedOther, incompleteUsage, requested: payload.tokenBudget, stageBudget: payload.stageTokenBudget, budgetScope: 'reported-usage-only', runBudget };
+        return { jobId, status: waiting ? 'waiting' : 'budget-exhausted', reason: waiting ? 'stage-budget-reserved' : (unknownAttempts.attempts || unboundedOther) && available >= payload.tokenBudget ? 'stage-budget-unknown-usage' : 'stage-budget-insufficient', used, reserved, available: incompleteUsage ? null : available, reportedAvailable: available, admissionAvailable, unknownAttempts, unboundedOtherUsage: unboundedOther, incompleteUsage, requested: payload.tokenBudget, stageBudget: stageLimit, budgetScope: 'reported-usage-only', runBudget };
       }
       reservedTokens = payload.tokenBudget;
     }
+    if (productHandoff && (!reservedTokens || !currentRoleSkillBaseline(database, runDir, job))) throw new Error('registered product handoff requires the selected designer input reservation');
     if (runBudget && !reservedTokens) reservedTokens = payload.tokenBudget;
     if (claimKey) database.prepare('INSERT INTO agent_claim_keys(job_id, claim_key, attempt) VALUES (?, ?, ?)').run(jobId, claimKey, Number(job.attempt) + 1);
     const leaseToken = crypto.randomUUID();
@@ -793,7 +840,7 @@ export function claimAgentJob(runDir, jobId, { claimKey = null, replayOnly = fal
     database.prepare("UPDATE agent_sessions SET status = 'working', updated_at = ?, last_job_id = ? WHERE agent_id = ?").run(timestamp, jobId, job.agent_id);
     const budget = agentBudgetSnapshot(database, job);
     database.exec('COMMIT');
-    return { ...job, status: 'running', attempt: Number(job.attempt) + 1, leaseToken, leaseExpiresAt, reservedTokens, ...budget, payload, idempotent: false, dispatchDirective: 'start-once' };
+    return { ...job, status: 'running', attempt: Number(job.attempt) + 1, leaseToken, leaseExpiresAt, reservedTokens, ...budget, payload, ...(productHandoff ? { productHandoff } : {}), idempotent: false, dispatchDirective: 'start-once' };
   } catch (error) { try { database.exec('ROLLBACK'); } catch {} throw error; } finally { database.close(); }
 }
 function assertCurrentAgentLease(job, jobId, leaseToken) {
@@ -806,11 +853,173 @@ function assertCurrentAgentLease(job, jobId, leaseToken) {
   const expiry = Date.parse(job.lease_expires_at);
   if (!Number.isFinite(expiry) || expiry <= Date.now()) throw new Error(`agent job lease has expired: ${jobId}`);
 }
+function currentRoleSkillBaseline(database, runDir, job) {
+  try {
+    const payload = parseJson(job.payload_json), root = fs.realpathSync(runDir), ref = `advisories/${job.stage}/selection.json`;
+    if (payload?.roleId !== job.agent_id) return null;
+    const file = fs.realpathSync(path.resolve(root, ref));
+    if (!file.startsWith(`${root}${path.sep}`) || !fs.statSync(file).isFile() || fs.statSync(file).size > 4 * 1024 * 1024) return null;
+    const bytes = fs.readFileSync(file), digest = hash(bytes), selection = JSON.parse(bytes);
+    if (!database.prepare("SELECT 1 FROM artifacts WHERE reference = ? AND sha256 = ? AND status != 'archived' LIMIT 1").get(ref, digest) || selection.agentJobs?.[job.agent_id] !== job.job_id || selection.tokenBudget?.perRole?.[job.agent_id] !== payload.tokenBudget || selection.registry?.sha256 !== payload.registrySha256) return null;
+    if (payload.tasteSkill && JSON.stringify(payload.tasteSkill) !== JSON.stringify(selection.tasteSkill)) return null;
+    const input = selection.tokenBudget.inputFloor, required = payload.tasteSkill ? selection.tokenBudget.requiredSkillFloor : 0;
+    if (![input, required].every(value => Number.isSafeInteger(value) && value >= 0)) return null;
+    const baseline = input + required + 1000;
+    return Number.isSafeInteger(baseline) && baseline <= payload.tokenBudget ? baseline : null;
+  } catch { return null; }
+}
+// Reserve only the skill the active role actually requested. The Run budget
+// remains authoritative; the stage extension accounts for this new input.
+export function reserveOptionalSkillLoad(runDir, { jobId, stage, leaseToken, skill, operationReceipt }) {
+  requireNonEmpty(jobId, 'jobId'); requireNonEmpty(stage, 'stage');
+  if (!skill || typeof skill.name !== 'string' || !skill.name || typeof skill.path !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(skill.sha256 || '') || typeof skill.content !== 'string' || !skill.content || hash(skill.content) !== skill.sha256 || Buffer.byteLength(skill.content) > 4 * 1024 * 1024 || typeof operationReceipt !== 'string' || !/^operations\/[a-zA-Z0-9-]+\.json$/.test(operationReceipt)) throw new Error('optional skill budget requires valid bound content and a controlled receipt');
+  const amount = Math.max(1, Math.ceil(Buffer.byteLength(skill.content) / 4));
+  const database = open(runDir);
+  try {
+    database.exec('BEGIN IMMEDIATE');
+    const job = database.prepare('SELECT * FROM agent_jobs WHERE job_id = ?').get(jobId);
+    assertCurrentAgentLease(job, jobId, leaseToken);
+    if (job.stage !== stage || JSON.parse(latestSnapshot(database)?.state_json || '{}').lifecycle === 'cancelled') throw new Error('optional skill job stage is stale or the run is cancelled');
+    const previous = database.prepare("SELECT payload_json FROM events WHERE event_type IN ('agent-visual-skill-loaded', 'agent-skill-loaded') AND json_extract(payload_json, '$.operationReceipt') = ?").all(operationReceipt).map(row => parseJson(row.payload_json));
+    if (previous.length) {
+      const event = previous[0];
+      if (previous.length !== 1 || event.jobId !== jobId || Number(event.attempt) !== Number(job.attempt) || event.name !== skill.name || event.sha256 !== skill.sha256 || event.path !== skill.path) throw new Error('optional skill receipt was already bound to a different load');
+      database.exec('COMMIT'); return { status: 'already-reserved', estimatedTokens: event.estimatedTokens, additionalReserved: event.additionalReserved, reservedTokens: Number(job.reserved_tokens || 0) };
+    }
+    const sameSkill = database.prepare("SELECT payload_json FROM events WHERE event_type IN ('agent-visual-skill-loaded', 'agent-skill-loaded') AND json_extract(payload_json, '$.jobId') = ? AND json_extract(payload_json, '$.attempt') = ?").all(jobId, Number(job.attempt)).map(row => parseJson(row.payload_json)).filter(event => event?.name === skill.name && event.sha256 === skill.sha256);
+    let recoveredInterruptions = 0;
+    for (const event of sameSkill) {
+      let settled = false;
+      try {
+        const root = fs.realpathSync(runDir), operations = fs.realpathSync(path.join(root, 'operations'));
+        if (typeof event.operationReceipt !== 'string' || path.isAbsolute(event.operationReceipt)) throw new Error('invalid receipt');
+        const file = fs.realpathSync(path.resolve(root, event.operationReceipt));
+        if (!file.startsWith(`${operations}${path.sep}`) || !fs.statSync(file).isFile() || fs.statSync(file).size > 5 * 1024 * 1024) throw new Error('invalid receipt');
+        const receipt = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const action = { gate1: 'analyze_requirement', visual: 'plan_visual', implementation: 'compile_visual_bundle' }[stage];
+        if (receipt.action !== action || receipt.script !== 'agent-runtime.mjs') throw new Error('receipt action is invalid');
+        if (receipt.status === 'succeeded') {
+          const result = JSON.parse(receipt.stdout || '{}');
+          settled = result.status === 'loaded' && result.jobId === jobId && result.skill?.name === event.name && result.skill.path === event.path && result.skill.sha256 === event.sha256 && typeof result.skill.content === 'string' && hash(result.skill.content) === event.sha256;
+        } else if (receipt.status === 'failed') {
+          const context = receipt.optionalSkillContext;
+          settled = context?.jobId === jobId && context.stage === stage && Number(context.attempt) === Number(job.attempt) && context.name === event.name && context.expectedSha256 === event.sha256;
+        } else if (receipt.status === 'interrupted') {
+          settled = Boolean(recoveredOptionalSkillReceipt(runDir, event.operationReceipt, { jobId, stage, attempt: Number(job.attempt), name: skill.name, expectedSha256: skill.sha256 }));
+          if (settled) recoveredInterruptions++;
+        }
+      } catch { /* Missing or unreadable outcomes remain unknown. */ }
+      if (!settled) throw new Error('optional-skill-outcome-unverified: reconcile the previous load before requesting it again');
+    }
+    if (recoveredInterruptions > 2) throw new Error('optional-skill-recovery-limit: reconcile repeated interruptions before requesting this skill again');
+    const payload = parseJson(job.payload_json), oldReserved = Number(job.reserved_tokens || 0), runBudget = runBudgetSnapshot(database, stage, isRecoveryJob(database, job));
+    let additional = amount;
+    const baseline = currentRoleSkillBaseline(database, runDir, job);
+    const loads = database.prepare("SELECT id, payload_json FROM events WHERE event_type IN ('agent-visual-skill-loaded', 'agent-skill-loaded') AND json_extract(payload_json, '$.jobId') = ? AND json_extract(payload_json, '$.attempt') = ?").all(jobId, Number(job.attempt));
+    let prior = 0, hasLegacyLoad = false; const seenLoads = new Set();
+    for (const row of loads) {
+      const event = parseJson(row.payload_json), identity = event?.operationReceipt || `event:${row.id}`;
+      if (seenLoads.has(identity)) continue; seenLoads.add(identity);
+      let tokens = event?.estimatedTokens;
+      if (!Number.isSafeInteger(tokens) || tokens < 1) {
+        hasLegacyLoad = true; const bytes = loadedSkillBytes(database, job, event, false);
+        if (!Number.isSafeInteger(bytes) || bytes < 1) throw new Error('optional-skill-outcome-unverified: historical skill content cannot be verified');
+        tokens = Math.ceil(bytes / 4);
+      }
+      if (!Number.isSafeInteger(prior + tokens)) throw new Error('optional skill usage estimate would overflow');
+      prior += tokens;
+    }
+    if (hasLegacyLoad && baseline === null) throw new Error('optional-skill-outcome-unverified: historical skill budget baseline cannot be verified');
+    if (baseline !== null && oldReserved > 0 && Number.isSafeInteger(baseline + prior + amount)) additional = Math.max(0, baseline + prior + amount - oldReserved);
+    if (runBudget && runBudget.admissionAvailable < additional) throw new Error(`optional-skill-budget-insufficient: requested=${additional}, available=${runBudget.admissionAvailable}`);
+    if (!Number.isSafeInteger(oldReserved) || oldReserved < 0 || !Number.isSafeInteger(oldReserved + additional)) throw new Error('optional skill reservation would overflow');
+    const bounded = oldReserved > 0;
+    if (bounded) database.prepare('UPDATE agent_jobs SET reserved_tokens = ? WHERE job_id = ?').run(oldReserved + additional, jobId);
+    if (bounded && additional && Number.isSafeInteger(payload?.stageTokenBudget) && payload.stageTokenBudget > 0) {
+      const key = `optional-skill-stage:${stage}`, raw = database.prepare('SELECT value FROM ledger_meta WHERE key = ?').get(key)?.value;
+      const extra = raw === undefined ? 0 : Number(raw);
+      if (!Number.isSafeInteger(extra) || extra < 0 || !Number.isSafeInteger(extra + additional) || !Number.isSafeInteger(payload.stageTokenBudget + extra + additional)) throw new Error('optional skill stage budget would overflow');
+      database.prepare('INSERT INTO ledger_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, String(extra + additional));
+    }
+    const event = { type: stage === 'visual' ? 'agent-visual-skill-loaded' : 'agent-skill-loaded', jobId, agentId: job.agent_id, stage, attempt: Number(job.attempt), name: skill.name, sha256: skill.sha256, path: skill.path, leaseTokenHash: hash(leaseToken), operationReceipt, estimatedTokens: amount, additionalReserved: bounded ? additional : null, budgetMode: bounded ? 'reserved' : 'unbounded' };
+    database.prepare('INSERT INTO events(event_type, created_at, payload_json) VALUES (?, ?, ?)').run(event.type, now(), JSON.stringify(event));
+    database.exec('COMMIT');
+    return { status: 'reserved', estimatedTokens: amount, additionalReserved: bounded ? additional : null, reservedTokens: bounded ? oldReserved + additional : null, budgetMode: event.budgetMode };
+  } catch (error) { try { database.exec('ROLLBACK'); } catch {} throw error; } finally { database.close(); }
+}
+// This is a budget guard, not a token count: bytes/4 is only a heuristic.
+// Keep the user's estimate untouched and reserve a bounded difference until
+// a provider report or a revised estimate with evidence is recorded.
+function loadedSkillBytes(database, job, event, required) {
+  let length = null;
+  try {
+    const ledger = database.prepare('PRAGMA database_list').all().find(item => item.name === 'main')?.file;
+    const root = fs.realpathSync(path.dirname(ledger)), operations = fs.realpathSync(path.join(root, 'operations'));
+    if (typeof event.operationReceipt !== 'string' || path.isAbsolute(event.operationReceipt)) throw new Error('missing load receipt');
+    const file = fs.realpathSync(path.resolve(root, event.operationReceipt));
+    if (!file.startsWith(`${operations}${path.sep}`) || !fs.statSync(file).isFile() || fs.statSync(file).size > 5 * 1024 * 1024) throw new Error('invalid load receipt');
+    const receipt = JSON.parse(fs.readFileSync(file, 'utf8')), result = JSON.parse(receipt.stdout || '{}');
+    const skill = required ? result.requiredSkill : result.skill;
+    const expectedAction = { gate1: 'analyze_requirement', visual: 'plan_visual', implementation: 'compile_visual_bundle' }[job.stage];
+    if (receipt.status !== 'succeeded' || receipt.action !== expectedAction || receipt.script !== 'agent-runtime.mjs' || (required ? result.job_id !== job.job_id || Number(result.attempt) !== Number(job.attempt) : result.status !== 'loaded' || result.jobId !== job.job_id || skill?.name !== event.name) || skill?.path !== event.path || skill.sha256 !== event.sha256 || typeof skill.content !== 'string' || hash(skill.content) !== event.sha256) throw new Error('load receipt is not bound to the skill and attempt');
+    length = Buffer.byteLength(skill.content);
+  } catch {
+    try {
+      if (typeof event?.path !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(event.sha256 || '')) throw new Error('invalid skill binding');
+      const stat = fs.statSync(event.path);
+      if (!stat.isFile() || stat.size > 4 * 1024 * 1024) throw new Error('skill is unavailable or too large');
+      const bytes = fs.readFileSync(event.path);
+      if (hash(bytes) !== event.sha256) throw new Error('skill changed');
+      length = bytes.length;
+    } catch { /* No trustworthy content for this recorded load. */ }
+  }
+  return length;
+}
+const SKILL_ESTIMATE_POLICY = 'bytes-divided-by-four-all-loaded-skills-v2';
+function estimatedSkillReservation(database, job, usage) {
+  if (usage.usageSource !== 'estimated') return {};
+  const binding = parseJson(job.payload_json)?.tasteSkill;
+  const matches = database.prepare("SELECT id, event_type, payload_json FROM events WHERE event_type IN ('agent-required-skill-loaded', 'agent-visual-skill-loaded', 'agent-skill-loaded') AND json_extract(payload_json, '$.jobId') = ? AND json_extract(payload_json, '$.attempt') = ? ORDER BY id").all(job.job_id, Number(job.attempt));
+  const seen = new Set(), loads = [];
+  for (const row of matches) {
+    const event = parseJson(row.payload_json), required = row.event_type === 'agent-required-skill-loaded';
+    if (required && (!binding || event?.sha256 !== binding.sha256 || event?.path !== binding.path)) continue;
+    const identity = event?.operationReceipt || `event:${row.id}`;
+    if (seen.has(identity)) continue;
+    seen.add(identity); loads.push({ event, required });
+  }
+  if (!loads.length) return {};
+  const remaining = Math.max(0, Number(job.reserved_tokens || 0) - usage.inputTokens - usage.outputTokens);
+  let totalBytes = 0, verified = true;
+  for (const { event, required } of loads) {
+    const length = loadedSkillBytes(database, job, event, required);
+    if (!Number.isSafeInteger(length) || length < 1 || !Number.isSafeInteger(totalBytes + length)) { verified = false; break; }
+    totalBytes += length;
+  }
+  const threshold = verified ? Math.ceil(totalBytes / 4) : null;
+  const under = threshold === null || usage.inputTokens < threshold;
+  const policy = { estimatedSkillThreshold: threshold, estimatedSkillHold: 0, estimatedSkillUnbounded: false, estimatedSkillPolicy: SKILL_ESTIMATE_POLICY };
+  if (!under) return policy;
+  if (!Number.isSafeInteger(Number(job.reserved_tokens)) || Number(job.reserved_tokens) <= 0) return { ...policy, estimatedSkillUnbounded: true };
+  const held = threshold === null ? remaining : Math.min(remaining, threshold - usage.inputTokens);
+  return { ...policy, estimatedSkillHold: held, estimatedSkillUnbounded: threshold === null || threshold + usage.outputTokens > Number(job.reserved_tokens) };
+}
+// Historical rows are evaluated without rewriting the ledger. An explicit
+// policy marks rows already handled or reconciled under the new rules.
+export function estimatedSkillEffectiveMetadata(database, row) {
+  const meta = parseJson(row.metadata_json);
+  if (meta?.usageSource !== 'estimated' || meta.estimatedSkillPolicy === SKILL_ESTIMATE_POLICY || !row.agent_id || !meta.jobId || !Number.isSafeInteger(meta.attempt) || meta.attempt < 1) return meta;
+  const job = database.prepare('SELECT * FROM agent_jobs WHERE job_id = ? AND agent_id = ? AND stage = ?').get(meta.jobId, row.agent_id, row.stage);
+  if (!job) return meta;
+  const usage = { usageSource: 'estimated', inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens) };
+  if (![usage.inputTokens, usage.outputTokens].every(value => Number.isSafeInteger(value) && value >= 0)) return meta;
+  return { ...meta, ...estimatedSkillReservation(database, { ...job, attempt: meta.attempt, reserved_tokens: meta.reservedTokens }, usage) };
+}
 function recordSettledAttemptUsage(database, job, usage, outcome, timestamp) {
   const report = usage || { inputTokens: 0, outputTokens: 0, usageSource: 'unknown' };
   if (![report.inputTokens, report.outputTokens].every(value => Number.isSafeInteger(value) && value >= 0) || !Number.isSafeInteger(report.inputTokens + report.outputTokens) || !['provider-reported', 'estimated', 'unknown', 'legacy-unverified'].includes(report.usageSource)) throw new Error('invalid Agent attempt usage');
   if (report.usageSource === 'unknown' && (report.inputTokens !== 0 || report.outputTokens !== 0)) throw new Error('unknown Agent attempt usage requires zero placeholders');
-  database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, report.inputTokens, report.outputTokens, report.inputTokens + report.outputTokens, timestamp, JSON.stringify({ jobId: job.job_id, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome, usageSource: report.usageSource, reservedTokens: Number(job.reserved_tokens || 0) }));
+  database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, report.inputTokens, report.outputTokens, report.inputTokens + report.outputTokens, timestamp, JSON.stringify({ jobId: job.job_id, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome, usageSource: report.usageSource, reservedTokens: Number(job.reserved_tokens || 0), ...estimatedSkillReservation(database, job, report) }));
 }
 function earlierBudgetOverruns(database, job) {
   return database.prepare('SELECT id, metadata_json FROM token_usage WHERE stage = ? AND agent_id = ?').all(job.stage, job.agent_id).filter(row => {
@@ -828,15 +1037,18 @@ export function reconcileAgentAttemptUsage(runDir, { jobId, attempt, inputTokens
     if (!job) throw new Error('attempt job does not exist');
     const matches = database.prepare('SELECT * FROM token_usage WHERE stage = ? AND agent_id = ?').all(job.stage, job.agent_id).filter(row => { const meta = parseJson(row.metadata_json); return meta?.jobId === jobId && Number(meta.attempt) === attempt; });
     if (matches.length !== 1) throw new Error('attempt usage record is missing or ambiguous');
-    const row = matches[0], previous = parseJson(row.metadata_json);
-    if (!['unknown', 'legacy-unverified'].includes(previous.usageSource)) {
-      if (previous.reconciled && previous.usageSource === usageSource && Number(row.input_tokens) === inputTokens && Number(row.output_tokens) === outputTokens && previous.reconciliationEvidence === evidence) { database.exec('COMMIT'); return { status: 'already-reconciled', jobId, attempt, overReservation: Boolean(previous.overReservation), pendingRunning: previous.overReservation === true && previous.budgetOverrunHandled !== true && job.status === 'running' && Number(job.attempt) > attempt }; }
+    const row = matches[0], originalMetadata = parseJson(row.metadata_json), previous = estimatedSkillEffectiveMetadata(database, row);
+    const guardedEstimate = previous.usageSource === 'estimated' && (Number(previous.estimatedSkillHold) > 0 || previous.estimatedSkillUnbounded === true);
+    if (previous.reconciled && previous.usageSource === usageSource && Number(row.input_tokens) === inputTokens && Number(row.output_tokens) === outputTokens && previous.reconciliationEvidence === evidence) { database.exec('COMMIT'); return { status: 'already-reconciled', jobId, attempt, overReservation: Boolean(previous.overReservation), pendingRunning: previous.overReservation === true && previous.budgetOverrunHandled !== true && job.status === 'running' && Number(job.attempt) > attempt }; }
+    if (!['unknown', 'legacy-unverified'].includes(previous.usageSource) && !guardedEstimate) {
       throw new Error('attempt usage has already been recorded with different values');
     }
+    if (guardedEstimate && usageSource === 'estimated' && (!Number.isSafeInteger(previous.estimatedSkillThreshold) || inputTokens < previous.estimatedSkillThreshold)) throw new Error('revised estimate remains below the recorded skill heuristic; provide provider usage or a supported higher estimate');
     const overReservation = Number(previous.reservedTokens || 0) > 0 && inputTokens + outputTokens > Number(previous.reservedTokens);
     const fenceJob = overReservation && ['succeeded', 'queued'].includes(job.status);
     const pendingRunning = overReservation && Number(job.attempt) > attempt && job.status === 'running';
-    const metadata = { ...previous, ...(fenceJob && Number(job.attempt) === attempt ? { outcome: 'budget-exceeded', priorOutcome: previous.outcome } : {}), usageSource, reconciled: true, previousUsageSource: previous.usageSource, reconciliationEvidence: evidence, reconciledAt: now(), overReservation };
+    const reconciledGuard = usageSource === 'estimated' ? estimatedSkillReservation(database, { ...job, attempt, reserved_tokens: previous.reservedTokens }, { inputTokens, outputTokens, usageSource }) : {};
+    const metadata = { ...previous, ...(guardedEstimate ? { estimatedSkillHold: 0, estimatedSkillUnbounded: false } : {}), ...reconciledGuard, ...(fenceJob && Number(job.attempt) === attempt ? { outcome: 'budget-exceeded', priorOutcome: previous.outcome } : {}), usageSource, reconciled: true, previousUsageSource: previous.usageSource, reconciliationEvidence: evidence, reconciledAt: now(), overReservation };
     database.prepare('UPDATE token_usage SET input_tokens = ?, output_tokens = ?, total_tokens = ?, metadata_json = ? WHERE id = ?').run(inputTokens, outputTokens, inputTokens + outputTokens, JSON.stringify(metadata), row.id);
     if (fenceJob) {
       if (Number(job.attempt) !== attempt) {
@@ -850,7 +1062,7 @@ export function reconcileAgentAttemptUsage(runDir, { jobId, attempt, inputTokens
       database.prepare('INSERT OR REPLACE INTO dead_letters (job_id, agent_id, stage, attempts, reason, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(jobId, job.agent_id, job.stage, job.attempt, reason, job.payload_json, timestamp);
       database.prepare("UPDATE agent_sessions SET status = 'failed', updated_at = ?, last_job_id = ? WHERE agent_id = ?").run(timestamp, jobId, job.agent_id);
     }
-    const previousUsage = { inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), totalTokens: Number(row.total_tokens), recordedAt: row.recorded_at, metadata: previous };
+    const previousUsage = { inputTokens: Number(row.input_tokens), outputTokens: Number(row.output_tokens), totalTokens: Number(row.total_tokens), recordedAt: row.recorded_at, metadata: originalMetadata };
     database.prepare('INSERT INTO events (event_type, created_at, payload_json) VALUES (?, ?, ?)').run('agent-attempt-usage-reconciled', now(), JSON.stringify({ jobId, attempt, previousUsage, inputTokens, outputTokens, usageSource, evidence, overReservation, fenced: fenceJob, pendingRunning }));
     const runBudget = runBudgetSnapshot(database, job.stage);
     database.exec('COMMIT'); return { status: 'reconciled', jobId, attempt, overReservation, fenced: fenceJob, pendingRunning, runBudget };
@@ -869,7 +1081,7 @@ export function settleAgentJob(runDir, jobId, { status, result = null, error = n
     const prior = Number(database.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage WHERE stage = ?').get(job.stage).total);
     const runBudget = runBudgetSnapshot(database, job.stage, isRecoveryJob(database, job));
     const priorOverrun = earlierBudgetOverruns(database, job).length > 0;
-    const exceeded = priorOverrun || budgetExceeded || (Number(job.reserved_tokens || 0) > 0 && reported > Number(job.reserved_tokens)) || (Number.isInteger(payload.stageTokenBudget) && prior + reported > payload.stageTokenBudget) || (runBudget && runBudget.used + reported > runBudget.effectiveLimit);
+    const exceeded = priorOverrun || budgetExceeded || (Number(job.reserved_tokens || 0) > 0 && reported > Number(job.reserved_tokens)) || (Number.isInteger(payload.stageTokenBudget) && prior + reported > stageBudgetWithSkills(database, job.stage, payload.stageTokenBudget)) || (runBudget && runBudget.used + reported > runBudget.effectiveLimit);
     const reason = exceeded ? (priorOverrun ? 'earlier agent attempt exceeded its recorded token budget' : 'agent attempt exceeded its recorded token budget') : String(error || 'agent job failed');
     recordSettledAttemptUsage(database, job, usage, exceeded ? 'budget-exceeded' : status, timestamp);
     if (status === 'succeeded' && !exceeded) database.prepare("UPDATE agent_jobs SET status = 'succeeded', result_json = ?, finished_at = ?, lease_token = NULL, lease_expires_at = NULL, reserved_tokens = 0 WHERE job_id = ?").run(JSON.stringify(result || {}), timestamp, jobId);
@@ -913,8 +1125,9 @@ export function rebudgetAgentJobs(runDir, { stage, jobIds, perAgentBudget, perJo
       if (!['queued', 'running'].includes(job.status) && !(failure?.jobId === jobId && failure.attempt === Number(job.attempt) && failure.outcome === 'budget-exceeded')) throw new Error(`rebudget only permits active or budget-exceeded jobs: ${jobId}/${job.status}`);
       if (failure?.outcome === 'budget-exceeded') {
         const priorStageBudget = Number(payload.stageTokenBudget || 0), priorJobBudget = Number(payload.tokenBudget || 0);
-        const nextStageBudget = stageBudget ?? priorStageBudget;
-        if (nextBudget <= priorJobBudget && nextStageBudget <= priorStageBudget) throw new Error(`budget recovery requires a changed allowance: ${jobId}`);
+        const requestedStageBudget = stageBudget ?? priorStageBudget;
+        const nextStageBudget = stageBudgetWithSkills(database, stage, requestedStageBudget);
+        if (nextBudget <= priorJobBudget && requestedStageBudget <= priorStageBudget) throw new Error(`budget recovery requires a changed allowance: ${jobId}`);
         const used = Number(database.prepare('SELECT COALESCE(SUM(total_tokens), 0) AS total FROM token_usage WHERE stage = ?').get(stage).total);
         const reserved = Number(database.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running' AND stage = ?").get(stage).total);
         if (nextStageBudget < used + reserved + nextBudget) throw new Error(`budget recovery lacks capacity after recorded usage: ${jobId}`);
@@ -1031,13 +1244,17 @@ export function completeAgentAdvisory(runDir, jobId, { leaseToken, output, conte
     if (bindings !== undefined) {
       if (!Array.isArray(bindings) || hash(JSON.stringify(bindings)) !== job.input_hash) throw new Error('agent job frozen input identity is invalid');
       const root = fs.realpathSync(runDir), state = JSON.parse(latestSnapshot(database)?.state_json || '{}');
+      if (job.stage === 'visual' && jobPayload.roleId && !visualProductInputsCurrent(state, root, bindings)) throw new Error('registered product handoff changed before advisory completion');
+      if (job.stage === 'runtime-drift-review' && (state.track !== 'existing' || !state.locks?.visualPlanApproved || jobPayload.reviewPolicy !== 'judgment-only-no-continuation' || JSON.stringify(jobPayload.reviewContext?.inputBindings) !== JSON.stringify(bindings))) throw new Error('runtime review no longer binds an approved Existing plan');
+      if (job.stage === 'prebaseline-independent' && (state.track !== 'existing' || state.roleChain?.confirmationModel !== 'two-confirmations' || jobPayload.reviewPolicy !== 'independent-judgment-no-baseline-exception' || JSON.stringify(jobPayload.reviewContext?.inputBindings) !== JSON.stringify(bindings))) throw new Error('independent import review no longer binds its Existing evidence');
       if (jobPayload.registrySha256 && hash(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'registry', 'agency-role-registry.json'))) !== jobPayload.registrySha256) throw new Error('agent job role registry changed before advisory completion');
       const revisionArtifact = job.stage === 'visual' ? 'visualRevision' : job.stage === 'verify' && state.roleChain?.confirmationModel === 'two-confirmations' ? 'requirementRevisions' : null;
       if (revisionArtifact && fs.existsSync(path.join(root, 'prompt-revisions.ndjson')) && !bindings.some(binding => binding.artifact === revisionArtifact)) throw new Error(`agent job input appeared before advisory completion: ${revisionArtifact}`);
       for (const binding of bindings) {
         const file = typeof binding?.path === 'string' && !path.isAbsolute(binding.path) ? path.resolve(root, binding.path) : null;
         if (!file || !file.startsWith(`${root}${path.sep}`) || !fs.existsSync(file) || !fs.realpathSync(file).startsWith(`${root}${path.sep}`) || !fs.statSync(file).isFile()) throw new Error(`agent job input is missing or outside the run: ${binding?.artifact || 'unknown'}`);
-        if (!['visualRevision', 'requirementRevisions'].includes(binding.artifact) && state.artifacts && state.artifacts[binding.artifact] !== binding.path) throw new Error(`agent job input reference changed: ${binding.artifact}`);
+        const supplementalRuntimeEvidence = (job.stage === 'runtime-drift-review' && ['observationBinding', 'comparison', 'originalCapture', 'currentCapture'].includes(binding.artifact)) || (job.stage === 'prebaseline-independent' && ['analystSelection', 'analystAdvisory', 'runtimeObservation', 'buildObservation'].includes(binding.artifact));
+        if (!supplementalRuntimeEvidence && !['visualRevision', 'requirementRevisions'].includes(binding.artifact) && state.artifacts && roleInputReference(state, binding.artifact) !== binding.path) throw new Error(`agent job input reference changed: ${binding.artifact}`);
         const current = binding.artifact === 'visualRevision' ? visualRevisionBindingCurrent(file, binding.sha256) : hash(fs.readFileSync(file)) === binding.sha256;
         if (!current) throw new Error(`agent job input changed before advisory completion: ${binding.artifact}`);
       }
@@ -1051,14 +1268,15 @@ export function completeAgentAdvisory(runDir, jobId, { leaseToken, output, conte
     if (limit !== null && (!Number.isInteger(limit) || limit < 0)) throw new Error('token budget limit must be a non-negative integer or null');
     const overAttempt = Number(job.reserved_tokens || 0) && used > Number(job.reserved_tokens);
     const overPriorAttempt = earlierBudgetOverruns(database, job).length > 0;
-    const overStage = limit !== null && prior + used > limit;
+    const effectiveStageLimit = limit === null ? null : stageBudgetWithSkills(database, job.stage, limit);
+    const overStage = effectiveStageLimit !== null && prior + used > effectiveStageLimit;
     const runBudget = runBudgetSnapshot(database, job.stage, isRecoveryJob(database, job));
     const overRun = runBudget && runBudget.used + used > runBudget.effectiveLimit;
     if (overPriorAttempt || overAttempt || overStage || overRun) {
       // Usage has already occurred. Persist it atomically with a terminal job
       // outcome before rejecting the advisory; retries cannot charge it twice.
-      const reason = overPriorAttempt ? `earlier agent attempt exceeded its recorded token budget: ${jobId}` : overAttempt ? `agent attempt exceeds its reserved token budget: ${jobId}` : overStage ? `token budget exceeded for ${job.stage}: used=${prior}, requested=${used}, limit=${limit}` : `run token budget exceeded for ${job.stage}: used=${runBudget.used}, requested=${used}, limit=${runBudget.effectiveLimit}`;
-      database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, inputTokens, outputTokens, used, timestamp, JSON.stringify({ ...metadata, jobId, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome: 'budget-exceeded', reservedTokens: Number(job.reserved_tokens || 0) }));
+      const reason = overPriorAttempt ? `earlier agent attempt exceeded its recorded token budget: ${jobId}` : overAttempt ? `agent attempt exceeds its reserved token budget: ${jobId}` : overStage ? `token budget exceeded for ${job.stage}: used=${prior}, requested=${used}, limit=${effectiveStageLimit}` : `run token budget exceeded for ${job.stage}: used=${runBudget.used}, requested=${used}, limit=${runBudget.effectiveLimit}`;
+    database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, inputTokens, outputTokens, used, timestamp, JSON.stringify({ ...metadata, jobId, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome: 'budget-exceeded', reservedTokens: Number(job.reserved_tokens || 0), ...estimatedSkillReservation(database, job, { inputTokens, outputTokens, usageSource: metadata.usageSource }) }));
       database.prepare("UPDATE agent_jobs SET status = 'dead-letter', last_error = ?, finished_at = ?, lease_token = NULL, lease_expires_at = NULL, reserved_tokens = 0 WHERE job_id = ?").run(reason, timestamp, jobId);
       database.prepare('INSERT OR REPLACE INTO dead_letters (job_id, agent_id, stage, attempts, reason, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(jobId, job.agent_id, job.stage, job.attempt, reason, job.payload_json, timestamp);
       database.prepare("UPDATE agent_sessions SET status = 'failed', updated_at = ?, last_job_id = ? WHERE agent_id = ?").run(timestamp, jobId, job.agent_id);
@@ -1066,7 +1284,7 @@ export function completeAgentAdvisory(runDir, jobId, { leaseToken, output, conte
       throw new Error(reason);
     }
     previous = fs.existsSync(destination) ? fs.readFileSync(destination) : null;
-    database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, inputTokens, outputTokens, used, timestamp, JSON.stringify({ ...metadata, jobId, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome: 'succeeded', reservedTokens: Number(job.reserved_tokens || 0) }));
+    database.prepare('INSERT INTO token_usage (stage, agent_id, input_tokens, output_tokens, total_tokens, recorded_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.stage, job.agent_id, inputTokens, outputTokens, used, timestamp, JSON.stringify({ ...metadata, jobId, attempt: Number(job.attempt), budgetRecovery: isRecoveryJob(database, job), outcome: 'succeeded', reservedTokens: Number(job.reserved_tokens || 0), ...estimatedSkillReservation(database, job, { inputTokens, outputTokens, usageSource: metadata.usageSource }) }));
     atomicWrite(destination, content); wrote = true;
     const result = { advisory: path.relative(runDir, destination), sha256: hash(content), tokenUsage: used };
     database.prepare("UPDATE agent_jobs SET status = 'succeeded', result_json = ?, finished_at = ?, lease_token = NULL, lease_expires_at = NULL, reserved_tokens = 0 WHERE job_id = ?").run(JSON.stringify(result), timestamp, jobId);
@@ -1121,10 +1339,10 @@ export function publicAgentRuntimeStatus(status, { prebaselineLimit = 20, jobId 
     returned += 1;
     return true;
   }).map(job => {
-    const context = job.stage === 'prebaseline' && job.payload?.reviewContext, existing = job.payload?.existingContext;
+    const context = ['prebaseline', 'prebaseline-independent', 'runtime-drift-review'].includes(job.stage) && job.payload?.reviewContext, existing = job.payload?.existingContext;
     if (!context && !existing) return job;
-    const { reviewContext, existingContext, ...payload } = job.payload;
-    return { ...job, payload, ...(context ? { reviewContextBinding: { sha256: hash(JSON.stringify(reviewContext)), inspection: reviewContext.inspection || null, inspectionSha256: reviewContext.inspectionSha256 || null, batch: reviewContext.batch || null, referenceCount: Array.isArray(reviewContext.unresolvedImports) ? reviewContext.unresolvedImports.length : null } } : {}), ...(existing ? { existingContextBinding: { sha256: hash(JSON.stringify(existingContext)), screenCount: Array.isArray(existingContext.screens) ? existingContext.screens.length : null } } : {}) };
+    const { reviewContext, reviewContract, existingContext, ...payload } = job.payload;
+    return { ...job, payload, ...(context ? { reviewContextBinding: { sha256: hash(JSON.stringify(reviewContext)), ...(reviewContext.binding ? { observation: reviewContext.binding } : {}), inspection: reviewContext.inspection || null, inspectionSha256: reviewContext.inspectionSha256 || null, batch: reviewContext.batch || null, referenceCount: Array.isArray(reviewContext.unresolvedImports) ? reviewContext.unresolvedImports.length : null } } : {}), ...(existing ? { existingContextBinding: { sha256: hash(JSON.stringify(existingContext)), screenCount: Array.isArray(existingContext.screens) ? existingContext.screens.length : null } } : {}) };
   });
   let sessionTotal = 0, sessionReturned = 0;
   const requestedAgent = jobId ? jobs.find(job => job.jobId === jobId)?.agentId : null;

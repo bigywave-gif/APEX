@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { declaredRuntimeSnapshotValid } from './existing-runtime-watch.mjs';
 
 const hash = bytes => `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`;
 
@@ -56,7 +57,10 @@ export function existingRoleContext(runDir, state) {
     if (value.mode === 'sitewide' && (!routes.length || routes.some(route => !screens.some(item => existingRouteMatches(route, item.route))))) throw new Error('sitewide scope has a route without a captured screen');
     scope = { path: scopeRef, sha256: hash(scopeBytes), mode: value.mode, affectedRoutes: routes };
   }
-  return { schemaVersion: '1.0', baseline: { path: reference, sha256: hash(baselineBytes) }, capture: { path: captureRef, sha256: hash(captureBytes) }, scope, screens, instruction: 'Review the relevant actual screenshots and DOM for the requested pages and viewports; distinguish observed existing problems from proposals. The product manager must cite a screenshot or DOM path and the UI designer must cite a screenshot path in a factual finding. For sitewide work cite evidence for each affected route. Capture is not a quality judgment.' };
+  const runtimeWatch = capture.sourceSnapshot?.runtimeWatch;
+  const sourceSnapshot = capture.sourceSnapshot;
+  if (sourceSnapshot?.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(root, runtimeWatch, sourceSnapshot.runtimeSourceSnapshot)) throw new Error('Existing declared runtime source snapshot is missing or changed');
+  return { schemaVersion: '1.0', baseline: { path: reference, sha256: hash(baselineBytes) }, capture: { path: captureRef, sha256: hash(captureBytes) }, ...(runtimeWatch ? { runtimeWatch } : {}), ...(sourceSnapshot?.runtimeSourceSnapshot ? { runtimeSourceSnapshot: sourceSnapshot.runtimeSourceSnapshot } : {}), scope, screens, instruction: 'Review the relevant actual screenshots and DOM for the requested pages and viewports; distinguish observed existing problems from proposals. The product manager must cite a screenshot or DOM path and the UI designer must cite a screenshot path in a factual finding. For sitewide work cite evidence for each affected route. Capture is not a quality judgment.' };
 }
 
 // Validate references and require the two responsible professions to cite

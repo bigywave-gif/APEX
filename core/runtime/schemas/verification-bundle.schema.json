@@ -7,6 +7,7 @@
     "schemaVersion": { "const": "3.0" },
     "code": { "type": "array" },
     "runtime": { "type": "array" },
+    "reviewedImportBuild": { "type": "object", "required": ["before", "after", "manifestSha256"], "properties": { "before": { "type": ["object", "null"] }, "after": { "type": ["object", "null"] }, "manifestSha256": { "type": ["string", "null"] } } },
     "visual": { "type": "array" },
     "functional": { "type": "array" },
     "siteRegression": { "type": "array" },

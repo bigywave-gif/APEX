@@ -9,6 +9,8 @@ import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { prebaselineObservationBinding } from './prebaseline-import-review.mjs';
 import { controlledOutput, declaredVerificationCommand } from './verification-policy.mjs';
 import { runControlledSubprocess } from './controlled-subprocess.mjs';
+import { observeLocalListener } from './local-listener-observation.mjs';
+import { prebaselineDependencyState } from './prebaseline-build-dependency-state.mjs';
 
 const apex = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [command, runArg] = process.argv.slice(2), sha = value => `sha256:${crypto.createHash('sha256').update(value).digest('hex')}`;
@@ -25,7 +27,10 @@ try {
   const check = () => {
     if (sha(fs.readFileSync(stateFile)) !== stateHash || JSON.stringify(prebaselineObservationBinding(root, project, binding.inspection)) !== JSON.stringify(binding)) return false;
     const manifest = path.join(project, 'package.json'), inventory = local(build.inventory), runtimeFile = local(runtime.reference);
-    return sha(fs.readFileSync(manifest)) === build.manifestSha256 && sha(fs.readFileSync(inventory)) === build.inventorySha256 && sha(fs.readFileSync(runtimeFile)) === runtime.sha256 && controlledOutput(root, runtime.reference, ['prebaseline-import-runtime.mjs'], [], ['collect_existing_baseline']) && controlledOutput(root, build.inventory, ['project-intake.mjs'], [], ['collect_existing_baseline']) && declaredVerificationCommand({ id: 'package-build', command: build.command }, JSON.parse(fs.readFileSync(inventory)), JSON.parse(fs.readFileSync(manifest)));
+    const observation = JSON.parse(fs.readFileSync(runtimeFile)), url = new URL(observation.origin), original = observation.serviceProcesses?.before || observation.serviceProcess, after = observation.serviceProcesses?.after || observation.serviceProcess;
+    const current = url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port && url.pathname === '/' && !url.username && !url.password && !url.search && !url.hash ? observeLocalListener(Number(url.port), project) : null;
+    const stable = runtime.serviceCurrent === 'verified' && observation.serviceOwnership === 'project-cwd-observed' && original && current && JSON.stringify(original) === JSON.stringify(after) && JSON.stringify(current) === JSON.stringify(original);
+    return Boolean(stable) && sha(fs.readFileSync(manifest)) === build.manifestSha256 && sha(fs.readFileSync(inventory)) === build.inventorySha256 && sha(fs.readFileSync(runtimeFile)) === runtime.sha256 && controlledOutput(root, runtime.reference, ['prebaseline-import-runtime.mjs'], [], ['collect_existing_baseline']) && controlledOutput(root, build.inventory, ['project-intake.mjs'], [], ['collect_existing_baseline']) && declaredVerificationCommand({ id: 'package-build', command: build.command }, JSON.parse(fs.readFileSync(inventory)), JSON.parse(fs.readFileSync(manifest)));
   };
   if (!check()) die('inspection, roles, runtime, or build declaration changed');
   const inspection = JSON.parse(fs.readFileSync(local(binding.inspection))), token = path.basename(process.env.APEX_ROUTER_AUTHORIZATION_REF || '', '.json');
@@ -46,13 +51,14 @@ try {
   }
   if (!copied.some(item => item.path === 'package.json') || !fs.existsSync(path.join(workspace, 'package.json'))) die('the scoped inspection does not include the build manifest');
   let dependencyRoot = null;
+  const dependencyState = prebaselineDependencyState(project);
   const dependencies = path.join(project, 'node_modules');
   if (fs.existsSync(dependencies)) {
     dependencyRoot = fs.realpathSync(dependencies);
     if (!dependencyRoot.startsWith(`${project}${path.sep}`) || !fs.statSync(dependencyRoot).isDirectory()) die('installed dependencies escape the project');
     fs.symlinkSync(dependencyRoot, path.join(workspace, 'node_modules'), 'dir');
   }
-  let buildStatus = 'unavailable', exitCode = null, outputSha256 = null, reason = 'supported isolated build sandbox is unavailable';
+  let buildStatus = 'unavailable', exitCode = null, outputSha256 = null, reason = 'supported isolated build sandbox is unavailable', failedOutput = null;
   if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
     const cacheCanary = path.join(cache, `${token}.canary`); canary = cacheCanary; fs.writeFileSync(canary, 'isolation-canary', { flag: 'wx' });
     const literal = value => JSON.stringify(value), ancestors = new Set();
@@ -76,17 +82,27 @@ try {
         finally { process.removeListener('SIGTERM', forward); process.removeListener('SIGINT', forward); process.chdir(root); }
         exitCode = result.status; outputSha256 = sha(`${result.stdout || ''}${result.stderr || ''}`);
         buildStatus = result.status === 0 && !result.error && !result.cancelled ? 'passed' : 'failed-or-incomplete';
+        if (buildStatus !== 'passed') failedOutput = { schemaVersion: '1.0', stdout: result.stdout || '', stderr: result.stderr || '', captureLimitBytes: 1024 * 1024, complete: !result.error && !result.cancelled && !result.signal };
         reason = result.error?.code || (result.cancelled ? 'cancelled' : result.signal ? `signal:${result.signal}` : result.status === 0 ? null : `exit:${result.status}`);
         process.chdir(root);
       }
     } else reason = 'sandbox self-check did not verify file and network restrictions';
   }
   if (!check()) die('inspection, roles, runtime, or build declaration changed during build');
+  if (dependencyState && JSON.stringify(prebaselineDependencyState(project)) !== JSON.stringify(dependencyState)) {
+    buildStatus = 'failed-or-incomplete'; exitCode = null; reason = 'dependency-root-changed-during-build';
+  }
   const outputDir = path.join(root, 'evidence', 'prebaseline-build'); fs.mkdirSync(outputDir, { recursive: true });
   if (fs.realpathSync(outputDir) !== outputDir) die('build evidence directory is unsafe');
   const output = path.join(outputDir, `${token}.json`);
-  const evidence = { schemaVersion: '1.0', type: 'prebaseline-build-observation', status: 'observed', runId: snapshot.runId, binding, runtime: { reference: runtime.reference, sha256: runtime.sha256 }, build, buildStatus, exitCode, reason, outputSha256, copiedSources: copied, copiedBytes: bytes, installedDependencies: dependencyRoot ? 'read-only-unverified' : 'absent', observedAt: new Date().toISOString(), limitations: ['scoped-snapshot-may-omit-build-inputs', 'installed-dependency-content-not-frozen', 'sandbox-self-check-is-not-a-complete-security-proof', 'build-result-does-not-authorize-import-exception'] };
+  let diagnostics = null;
+  if (failedOutput) {
+    const file = path.join(outputDir, `${token}.diagnostics.json`), content = `${JSON.stringify(failedOutput)}\n`;
+    fs.writeFileSync(file, content, { flag: 'wx', mode: 0o600 });
+    diagnostics = { reference: path.relative(root, file).split(path.sep).join('/'), sha256: sha(content), complete: failedOutput.complete };
+  }
+  const evidence = { schemaVersion: '1.0', type: 'prebaseline-build-observation', status: 'observed', runId: snapshot.runId, binding, runtime: { reference: runtime.reference, sha256: runtime.sha256 }, build, buildStatus, exitCode, reason, outputSha256, diagnostics, copiedSources: copied, copiedBytes: bytes, installedDependencies: dependencyRoot ? 'read-only-unverified' : 'absent', dependencyState, observedAt: new Date().toISOString(), limitations: ['scoped-snapshot-may-omit-build-inputs', 'installed-dependency-content-not-frozen', 'dependency-root-state-does-not-cover-nested-content', 'sandbox-self-check-is-not-a-complete-security-proof', 'build-result-does-not-authorize-import-exception'] };
   fs.writeFileSync(output, `${JSON.stringify(evidence, null, 2)}\n`, { flag: 'wx' });
-  console.log(JSON.stringify({ observation: output, status: evidence.status, buildStatus, exitCode, permitsBaseline: false }));
+  console.log(JSON.stringify({ observation: output, ...(diagnostics ? { diagnostics: path.join(root, diagnostics.reference) } : {}), status: evidence.status, buildStatus, exitCode, permitsBaseline: false }));
 } catch (error) { console.error(error.message); process.exitCode = 1; }
 finally { if (canary) fs.rmSync(canary, { force: true }); if (scratch) fs.rmSync(scratch, { recursive: true, force: true }); }

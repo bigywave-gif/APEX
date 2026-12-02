@@ -9,6 +9,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { requireRouterAction } from './apex-runtime-guard.mjs';
 import { newlyAvailableResources, resourceCoverage } from './existing-resource-freshness.mjs';
+import { declaredRuntimeWatch, declaredRuntimeWatchCurrent, declaredRuntimeSnapshotValid } from './existing-runtime-watch.mjs';
+import { withBaselineApprovalLock } from './baseline-approval-lock.mjs';
 
 const apexRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const validator = path.join(apexRoot, 'scripts', 'apex-validate.mjs');
@@ -39,6 +41,7 @@ if (fs.realpathSync(projectRoot) !== fs.realpathSync(process.env.APEX_ROUTER_PRO
 const stateFile = path.join(runDir, 'state.json');
 const { state, expectedStateHash } = readRunStateForUpdate(runDir);
 if (state.track !== 'existing') die('Existing Baseline can only be captured for an existing run');
+if (state.locks?.visualPlanApproved) die('approved Existing baseline cannot be overwritten; preserve it and use supplemental evidence');
 if (!state.artifacts.codeReference) die('complete code reference is required before Existing Baseline capture');
 const codeReferencePath = path.resolve(runDir, state.artifacts.codeReference);
 if (!codeReferencePath.startsWith(`${runDir}${path.sep}`) || !fs.existsSync(codeReferencePath)) die('code reference artifact is missing or outside the run');
@@ -71,6 +74,11 @@ const display = read(displayPath);
 if (display.kind !== 'existing' || display.status !== 'passed' || !Array.isArray(display.evidence) || display.evidence.some(item => item.status !== 'captured' || !item.screenshot || !item.domHtml)) die('real frontend display evidence is incomplete or is not an immutable Existing capture');
 const sourceSnapshot = display.sourceSnapshot;
 if (!sourceSnapshot || sourceSnapshot.codeReference !== state.artifacts.codeReference || sourceSnapshot.codeReferenceSha256 !== hash(fs.readFileSync(codeReferencePath)) || sourceSnapshot.sourceTreeHash !== codeReference.sourceTreeHash || sourceSnapshot.pageSkeleton !== state.artifacts.pageSkeleton || sourceSnapshot.pageSkeletonSha256 !== hash(fs.readFileSync(skeletonPath)) || sourceSnapshot.pageSkeletonHash !== pageSkeleton.skeletonHash) die('Existing browser display evidence is not bound to the current code reference and page skeleton; recapture it before freezing the baseline');
+const runtimeWatch = declaredRuntimeWatchCurrent(projectRoot, codeReference, sourceSnapshot.runtimeWatch);
+if (!runtimeWatch.ready) die(`${runtimeWatch.reason}; recapture the Existing browser baseline`);
+if (sourceSnapshot.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, sourceSnapshot.runtimeWatch, sourceSnapshot.runtimeSourceSnapshot)) die('declared runtime source snapshot is missing or changed');
+const authorizedRuntimeWatch = process.env.APEX_ROUTER_EXISTING_RUNTIME_WATCH_SHA256;
+if (authorizedRuntimeWatch !== hash(Buffer.from(JSON.stringify(declaredRuntimeWatch(projectRoot, codeReference))))) die('declared runtime entry changed after action authorization');
 const baseline = read(path.resolve(inputArg));
 baseline.schemaVersion = '3.0';
 baseline.capturedAt = new Date().toISOString();
@@ -107,9 +115,14 @@ try {
   if (result.status !== 0) validationFailure = (result.stderr || result.stdout || result.error?.message || 'validator failed').trim();
 } finally { fs.rmSync(candidateDir, { recursive: true, force: true }); }
 if (validationFailure) die(validationFailure);
+withBaselineApprovalLock(runDir, () => {
+const current = readRunStateForUpdate(runDir);
+if (current.state.locks?.visualPlanApproved || current.expectedStateHash !== expectedStateHash) die('run state changed before Existing baseline publication');
+if (!declaredRuntimeWatchCurrent(projectRoot, codeReference, sourceSnapshot.runtimeWatch).ready || (sourceSnapshot.runtimeSourceSnapshotProtocol === '1.0' && !declaredRuntimeSnapshotValid(runDir, sourceSnapshot.runtimeWatch, sourceSnapshot.runtimeSourceSnapshot)) || authorizedRuntimeWatch !== hash(Buffer.from(JSON.stringify(declaredRuntimeWatch(projectRoot, codeReference))))) die('declared runtime entry or its snapshot changed during baseline capture; recapture before retrying');
 write(output, baseline);
 state.artifacts.existingBaseline = 'existing-baseline.json';
 state.revision = Number(state.revision || 0) + 1;
 state.updatedAt = new Date().toISOString();
 commitRunState(runDir, state, { reason: 'baseline-collector-state-update', expectedStateHash });
+});
 console.log(JSON.stringify({ baseline: output, routes: baseline.routes.length, screens: baseline.screens.length, apiSamples: baseline.apiSamples.length, resourceCoverage: baseline.codeReference.resourceCoverage, reusedIntegrityEntries }));

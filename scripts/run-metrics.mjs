@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { estimatedSkillEffectiveMetadata } from './run-ledger.mjs';
 
 export function readRunMetrics(runDirectory) {
   const root = fs.realpathSync(runDirectory);
@@ -52,9 +53,11 @@ export function readRunMetrics(runDirectory) {
     const byStage = {};
     const sourceTotals = { providerReported: null, estimated: null, unverified: null };
     const attribution = Object.fromEntries(['agent', 'independentHost', 'unattributed'].map(name => [name, { recordedTotal: null, unknownRecords: 0 }]));
-    const agentTotals = new Map(), attemptUsage = [];
+    const agentTotals = new Map(), attemptUsage = [], effectiveMetadata = new Map();
     for (const row of rows) {
-      let metadata; try { metadata = JSON.parse(row.metadata_json || '{}'); } catch { metadata = {}; }
+      let metadata; try { metadata = estimatedSkillEffectiveMetadata(db, row) || {}; } catch { metadata = null; }
+      effectiveMetadata.set(row, metadata);
+      metadata ||= {};
       const source = metadata?.usageSource;
       const key = source === 'provider-reported' ? 'providerReported' : source === 'estimated' ? 'estimated' : source === 'unknown' ? 'unknown' : 'unverified'; coverage[key]++;
       const category = metadata?.kind === 'independent-host-call' && !row.agent_id ? 'independentHost' : row.agent_id ? 'agent' : 'unattributed';
@@ -66,7 +69,7 @@ export function readRunMetrics(runDirectory) {
         else agent.sourceTotals[key] = (agent.sourceTotals[key] ?? 0) + Number(row.total_tokens);
         agentTotals.set(row.agent_id, agent);
       }
-      if (typeof metadata?.jobId === 'string' && Number.isInteger(metadata?.attempt) && metadata.attempt > 0) attemptUsage.push({ jobId: metadata.jobId, attempt: metadata.attempt, agentId: row.agent_id, stage: row.stage, outcome: typeof metadata.outcome === 'string' ? metadata.outcome : null, source: key, input: key === 'unknown' ? null : Number(row.input_tokens), output: key === 'unknown' ? null : Number(row.output_tokens), total: key === 'unknown' ? null : Number(row.total_tokens), overReservation: metadata.overReservation === true });
+      if (typeof metadata?.jobId === 'string' && Number.isInteger(metadata?.attempt) && metadata.attempt > 0) attemptUsage.push({ jobId: metadata.jobId, attempt: metadata.attempt, agentId: row.agent_id, stage: row.stage, outcome: typeof metadata.outcome === 'string' ? metadata.outcome : null, source: key, input: key === 'unknown' ? null : Number(row.input_tokens), output: key === 'unknown' ? null : Number(row.output_tokens), total: key === 'unknown' ? null : Number(row.total_tokens), overReservation: metadata.overReservation === true, ...(metadata.estimatedSkillHold > 0 || metadata.estimatedSkillUnbounded === true ? { estimatedSkillGuard: { threshold: metadata.estimatedSkillThreshold ?? null, held: metadata.estimatedSkillHold ?? null, unbounded: metadata.estimatedSkillUnbounded === true, basis: metadata.estimatedSkillPolicy } } : {}) });
       if (key !== 'unknown') sourceTotals[key] = (sourceTotals[key] ?? 0) + Number(row.total_tokens);
       const entry = byStage[row.stage] ||= { input: null, output: null, total: null, records: 0, unknownRecords: 0 };
       entry.records++;
@@ -85,36 +88,44 @@ export function readRunMetrics(runDirectory) {
       if (!Number.isSafeInteger(config.limit) || config.limit < 1 || !Number.isSafeInteger(config.verificationReserve) || config.verificationReserve < 0 || !Number.isSafeInteger(recoveryReserve) || recoveryReserve < 0 || config.verificationReserve + recoveryReserve > config.limit) throw new Error('run token budget configuration is invalid');
       const used = rows.reduce((sum, row) => sum + Number(row.total_tokens), 0);
       const reserved = Number(db.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running'").get().total);
-      const verificationUsed = rows.filter(row => row.stage === 'verify').reduce((sum, row) => sum + Number(row.total_tokens), 0);
-      const verificationReserved = Number(db.prepare("SELECT COALESCE(SUM(reserved_tokens), 0) AS total FROM agent_jobs WHERE status = 'running' AND stage = 'verify'").get().total);
-      const recoveryUsed = rows.reduce((sum, row) => { try { const meta = JSON.parse(row.metadata_json || '{}'); return sum + (row.stage !== 'verify' && (meta.budgetRecovery === true || Number(meta.attempt) > 1) ? Number(row.total_tokens) : 0); } catch { return sum; } }, 0);
+      const isRecoveryUsage = row => { try { const meta = JSON.parse(row.metadata_json || '{}'); return Boolean(row.agent_id && (meta.budgetRecovery === true || Number(meta.attempt) > 1)); } catch { return false; } };
+      const verificationUsed = rows.reduce((sum, row) => sum + (row.stage === 'verify' && !isRecoveryUsage(row) ? Number(row.total_tokens) : 0), 0);
+      const verificationStageUsed = rows.reduce((sum, row) => sum + (row.stage === 'verify' ? Number(row.total_tokens) : 0), 0);
+      const recoveryUsed = rows.reduce((sum, row) => sum + (isRecoveryUsage(row) ? Number(row.total_tokens) : 0), 0);
       const priorAttempt = db.prepare('SELECT 1 FROM agent_jobs WHERE agent_id = ? AND stage = ? AND job_id != ? AND attempt > 0 LIMIT 1');
-      const recoveryReserved = db.prepare("SELECT job_id, agent_id, stage, attempt, payload_json, reserved_tokens FROM agent_jobs WHERE status = 'running'").all().reduce((sum, row) => { const payload = JSON.parse(row.payload_json || '{}'); const recovery = Number(row.attempt) > 1 || (payload.budgetRecovery === true && Boolean(priorAttempt.get(row.agent_id, row.stage, row.job_id))); return sum + (row.stage !== 'verify' && recovery ? Number(row.reserved_tokens) : 0); }, 0);
-      const incompleteUsage = coverage.unknown > 0 || coverage.unverified > 0;
+      const running = db.prepare("SELECT job_id, agent_id, stage, attempt, payload_json, reserved_tokens FROM agent_jobs WHERE status = 'running'").all();
+      const isRecoveryJob = row => { const payload = JSON.parse(row.payload_json || '{}'); return Number(row.attempt) > 1 || (payload.budgetRecovery === true && Boolean(priorAttempt.get(row.agent_id, row.stage, row.job_id))); };
+      const verificationReserved = running.reduce((sum, row) => sum + (row.stage === 'verify' && !isRecoveryJob(row) ? Number(row.reserved_tokens) : 0), 0);
+      const verificationStageReserved = running.reduce((sum, row) => sum + (row.stage === 'verify' ? Number(row.reserved_tokens) : 0), 0);
+      const recoveryReserved = running.reduce((sum, row) => sum + (isRecoveryJob(row) ? Number(row.reserved_tokens) : 0), 0);
+      const incompleteUsage = coverage.unknown > 0 || coverage.unverified > 0 || rows.some(row => { const meta = effectiveMetadata.get(row); return !meta || meta.estimatedSkillHold > 0 || meta.estimatedSkillUnbounded === true; });
       const estimatedUsage = coverage.estimated > 0;
-      const reportedAvailable = Math.max(0, config.limit - used - reserved);
       const unknownAttempts = { held: 0, unbounded: 0, attempts: 0, verificationHeld: 0, recoveryHeld: 0, identities: [] };
       let unboundedOtherUsage = 0;
       for (const row of rows) {
-        let meta; try { meta = JSON.parse(row.metadata_json || '{}'); } catch { unboundedOtherUsage += 1; continue; }
-        if (['provider-reported', 'estimated'].includes(meta?.usageSource)) continue;
-        if (!row.agent_id || !meta?.jobId || !['unknown', 'legacy-unverified'].includes(meta.usageSource)) { unboundedOtherUsage += 1; continue; }
+        const meta = effectiveMetadata.get(row); if (!meta) { unboundedOtherUsage += 1; continue; }
+        const estimatedHold = meta?.usageSource === 'estimated' && ((Number.isSafeInteger(meta.estimatedSkillHold) && meta.estimatedSkillHold > 0) || meta.estimatedSkillUnbounded === true);
+        if (['provider-reported', 'estimated'].includes(meta?.usageSource) && !estimatedHold) continue;
+        if (!row.agent_id || !meta?.jobId || (!['unknown', 'legacy-unverified'].includes(meta.usageSource) && !estimatedHold)) { unboundedOtherUsage += 1; continue; }
         unknownAttempts.attempts += 1;
-        unknownAttempts.identities.push({ jobId: meta.jobId, attempt: meta.attempt, stage: row.stage });
-        const remainder = Math.max(0, Number(meta.reservedTokens) - Number(row.total_tokens));
+        unknownAttempts.identities.push({ jobId: meta.jobId, attempt: meta.attempt, stage: row.stage, ...(estimatedHold ? { reason: 'estimate-below-skill-heuristic' } : {}) });
+        const remainder = estimatedHold ? Number(meta.estimatedSkillHold) : Math.max(0, Number(meta.reservedTokens) - Number(row.total_tokens));
         if (Number.isSafeInteger(meta.reservedTokens) && meta.reservedTokens > 0 && Number.isSafeInteger(remainder) && Number.isSafeInteger(unknownAttempts.held + remainder)) {
           unknownAttempts.held += remainder;
-          if (row.stage === 'verify') unknownAttempts.verificationHeld += remainder;
-          else if (meta.budgetRecovery === true || Number(meta.attempt) > 1) unknownAttempts.recoveryHeld += remainder;
+          if (meta.budgetRecovery === true || Number(meta.attempt) > 1) unknownAttempts.recoveryHeld += remainder;
+          else if (row.stage === 'verify') unknownAttempts.verificationHeld += remainder;
+          if (estimatedHold && meta.estimatedSkillUnbounded === true) unknownAttempts.unbounded += 1;
         }
         else unknownAttempts.unbounded += 1;
       }
-      const admissionAvailable = unknownAttempts.unbounded || unboundedOtherUsage ? 0 : Math.max(0, reportedAvailable - unknownAttempts.held);
       const remainingVerificationReserve = Math.max(0, config.verificationReserve - verificationUsed - verificationReserved - unknownAttempts.verificationHeld);
       const remainingRecoveryReserve = Math.max(0, recoveryReserve - recoveryUsed - recoveryReserved - unknownAttempts.recoveryHeld);
+      const effectiveLimit = config.limit - remainingRecoveryReserve;
+      const reportedAvailable = Math.max(0, effectiveLimit - used - reserved);
+      const admissionAvailable = unknownAttempts.unbounded || unboundedOtherUsage ? 0 : Math.max(0, reportedAvailable - unknownAttempts.held);
       const reserveShortfall = Math.max(0, used + reserved + remainingVerificationReserve + remainingRecoveryReserve - config.limit);
       const reportedOvercommitted = used + reserved > config.limit;
-      runBudget = { ...config, recoveryReserve, used, reserved, verificationUsed, verificationReserved, recoveryUsed, recoveryReserved, remainingVerificationReserve, remainingRecoveryReserve, reserveShortfall: null, reportedReserveShortfall: reserveShortfall, incompleteUsage, estimatedUsage, completeHostUsage: false, available: null, reportedAvailable, unknownAttempts, unboundedOtherUsage, admissionAvailable, overcommitted: null, reportedOvercommitted, budgetScope: 'reported-and-estimated-usage-only' };
+      runBudget = { ...config, recoveryReserve, used, reserved, verificationUsed, verificationReserved, verificationStageUsed, verificationStageReserved, recoveryUsed, recoveryReserved, remainingVerificationReserve, remainingRecoveryReserve, effectiveLimit, reserveShortfall: null, reportedReserveShortfall: reserveShortfall, incompleteUsage, estimatedUsage, completeHostUsage: false, available: null, reportedAvailable, unknownAttempts, unboundedOtherUsage, admissionAvailable, overcommitted: null, reportedOvercommitted, budgetScope: 'reported-and-estimated-usage-only' };
     }
     const opsDir = path.join(root, 'operations'), receipts = [], unreadable = [];
     const operationsPresent = fs.existsSync(opsDir) && fs.statSync(opsDir).isDirectory();
