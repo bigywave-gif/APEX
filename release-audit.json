@@ -1,6 +1,6 @@
 {
   "schemaVersion": "3.0",
-  "auditedAt": "2026-12-01T14:10:03.437Z",
+  "auditedAt": "2026-12-02T04:07:45.100Z",
   "status": "passed",
   "checks": [
     {
@@ -141,7 +141,7 @@
     {
       "id": "documentation-links",
       "status": "passed",
-      "detail": "121 Markdown files have resolvable local links"
+      "detail": "117 Markdown files have resolvable local links"
     },
     {
       "id": "public-documentation-portability",
@@ -2286,12 +2286,12 @@
     {
       "id": "design-catalog-role",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":788,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":833,\"resultBytes\":6367,\"estimatedTokens\":1592}"
     },
     {
       "id": "design-catalog-budget",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":804,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":777,\"resultBytes\":6367,\"estimatedTokens\":1592}"
     },
     {
       "id": "design-catalog-instructions-only",
@@ -2301,7 +2301,7 @@
     {
       "id": "design-catalog-restore",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":789,\"resultBytes\":6367,\"estimatedTokens\":1592}"
+      "detail": "{\"status\":\"passed\",\"scope\":\"real designer job, bounded catalog query, budget reservation, controlled load and designer decision; model output simulated\",\"queryElapsedMs\":787,\"resultBytes\":6367,\"estimatedTokens\":1592}"
     },
     {
       "id": "ledger-projection-transient",
@@ -2316,7 +2316,7 @@
     {
       "id": "prebaseline-independent-batches",
       "status": "passed",
-      "detail": "{\"status\":\"passed\",\"test\":\"independent-import-review-batches\",\"elapsedMs\":106893,\"finalStatusMs\":2969,\"fixtureRoleTokens\":300}"
+      "detail": "{\"status\":\"passed\",\"test\":\"independent-import-review-batches\",\"elapsedMs\":106427,\"finalStatusMs\":2981,\"fixtureRoleTokens\":300}"
     },
     {
       "id": "reviewed-import-existing-gate3",

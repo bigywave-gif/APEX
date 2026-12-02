@@ -108,8 +108,7 @@ for (const file of documentationFiles) {
   }
 }
 results.push(check('documentation-links', brokenDocumentationLinks.length === 0, brokenDocumentationLinks.length ? `broken links: ${brokenDocumentationLinks.slice(0, 20).join(', ')}` : `${documentationFiles.length} Markdown files have resolvable local links`));
-const publicDocumentationFiles = documentationFiles.filter(file => !path.relative(apexRoot, file).startsWith(`adapters${path.sep}student-system${path.sep}`));
-const privateReferences = publicDocumentationFiles.filter(file => /\/Users\/fredyw|adapters\/student-system/.test(fs.readFileSync(file, 'utf8'))).map(file => path.relative(apexRoot, file));
+const privateReferences = documentationFiles.filter(file => /\/(?:Users|home)\/[\w.-]+\//.test(fs.readFileSync(file, 'utf8'))).map(file => path.relative(apexRoot, file));
 results.push(check('public-documentation-portability', privateReferences.length === 0, privateReferences.length ? `private or maintainer references remain: ${privateReferences.join(', ')}` : 'public documentation contains no maintainer path or private adapter reference'));
 for (const file of files(path.join(apexRoot, 'scripts'), file => file.endsWith('.mjs'))) { const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' }); results.push(check(`syntax:${path.basename(file)}`, result.status === 0, (result.stderr || result.stdout || 'ok').trim())); }
 for (const file of files(path.join(apexRoot, 'core/runtime/schemas'), file => file.endsWith('.json'))) { try { JSON.parse(fs.readFileSync(file, 'utf8')); results.push(check(`json:${path.basename(file)}`, true, 'valid JSON')); } catch (error) { results.push(check(`json:${path.basename(file)}`, false, error.message)); } }
